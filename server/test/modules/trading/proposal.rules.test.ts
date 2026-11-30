@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DomainError } from "../../../src/core/errors";
 import {
   buildRequestedKey,
   decideAccept,
@@ -12,7 +13,12 @@ import {
 } from "../../../src/modules/trading/proposal.rules";
 import type { Proposal } from "../../../src/modules/trading/proposal.types";
 
-// regras puras: sem banco, sem relógio, sem mocks. Entrada -> decisão.
+// regras puras: sem banco, sem relógio, sem mocks. Entrada -> decisão ou DomainError.
+
+function expectRejected(decide: () => unknown, code: string): void {
+  expect(decide).toThrow(DomainError);
+  expect(decide).toThrow(expect.objectContaining({ code }));
+}
 
 const now = new Date("2026-11-20T12:00:00Z");
 const ana = "ana";
@@ -103,9 +109,7 @@ describe("decideCreateTrade", () => {
       "shirt_unavailable",
     ],
   ])("recusa %s", (_case, overrides, code) => {
-    const decision = decideCreateTrade({ authorId: ana, offered, requested, now, ...overrides });
-
-    expect(decision).toMatchObject({ type: "Reject", code });
+    expectRejected(() => decideCreateTrade({ authorId: ana, offered, requested, now, ...overrides }), code);
   });
 });
 
@@ -138,7 +142,7 @@ describe("decideCreatePurchase", () => {
     ["RN-T10: camisa já reservada", { shirt: { ...shirt, state: "RESERVED" as const } }, "shirt_unavailable"],
     ["RN-T10: camisa que não é mais do vendedor", { shirt: { ...shirt, ownerId: caio } }, "shirt_unavailable"],
   ])("recusa %s", (_case, overrides, code) => {
-    expect(decideCreatePurchase({ ...input, ...overrides })).toMatchObject({ type: "Reject", code });
+    expectRejected(() => decideCreatePurchase({ ...input, ...overrides }), code);
   });
 });
 
@@ -171,8 +175,10 @@ describe("decideAccept", () => {
     ["RN-T12: quem aceita não é o destinatário", aProposal(), ana, now, "not_recipient"],
     ["RN-T13: proposta já recusada", aProposal({ status: "DECLINED" }), bia, now, "proposal_not_pending"],
     ["RN-T14: proposta vencida", aProposal({ expiresAt: now }), bia, now, "proposal_expired"],
+    ["RN-T17: compra sem saldo retido", { ...purchase, holdId: undefined }, bia, now, "purchase_without_hold"],
+    ["RN-T17: compra sem valor", { ...purchase, amountCents: undefined }, bia, now, "purchase_without_hold"],
   ])("recusa %s", (_case, proposal, actorId, at, code) => {
-    expect(decideAccept(proposal, actorId, at)).toMatchObject({ type: "Reject", code });
+    expectRejected(() => decideAccept(proposal, actorId, at), code);
   });
 });
 
@@ -207,7 +213,7 @@ describe("recusar, cancelar e expirar", () => {
       "proposal_not_pending",
     ],
   ])("recusa %s", (_case, decide, code) => {
-    expect(decide()).toMatchObject({ type: "Reject", code });
+    expectRejected(decide, code);
   });
 
   it.each([

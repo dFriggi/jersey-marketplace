@@ -1,6 +1,8 @@
+import { proposalError } from "./proposal.errors";
 import type { Proposal, ProposalType } from "./proposal.types";
 
-// Regras puras de proposta: recebem valores e devolvem uma decisão.
+// Regras puras de proposta: recebem valores e devolvem uma decisão, ou lançam
+// DomainError quando a ação é inválida (mesmo padrão das regras de catalog e deals).
 // Não acessam o banco nem o relógio; quem chama (o service) busca os dados,
 // passa a hora atual e executa o que a decisão descreve.
 
@@ -21,27 +23,6 @@ export interface SaleListingFacts {
   priceCents: number;
 }
 
-export type RejectionCode =
-  | "empty_shirt_list"
-  | "duplicate_shirt"
-  | "not_shirt_owner"
-  | "multiple_recipients"
-  | "self_proposal"
-  | "shirt_not_open_to_trade"
-  | "shirt_unavailable"
-  | "listing_not_active"
-  | "price_mismatch"
-  | "not_recipient"
-  | "not_author"
-  | "proposal_not_pending"
-  | "proposal_expired";
-
-export interface Rejection {
-  type: "Reject";
-  code: RejectionCode;
-  details?: Record<string, unknown>;
-}
-
 export interface NewProposal {
   type: ProposalType;
   authorId: string;
@@ -54,27 +35,27 @@ export interface NewProposal {
   expiresAt: Date;
 }
 
-export type CreateDecision = { type: "Create"; proposal: NewProposal } | Rejection;
-
-export type AcceptDecision =
-  | {
-      type: "Accept";
-      // argumentos de catalog.reserveShirts
-      reservations: { shirtId: string; ownerId: string }[];
-      // argumentos de deals.openDeal
-      transfers: { shirtId: string; fromUserId: string; toUserId: string }[];
-      payment?: { payerId: string; payeeId: string; amountCents: number; holdId: string };
-    }
-  | Rejection;
-
-export type CloseDecision =
-  { type: "Close"; status: "DECLINED" | "CANCELLED" | "EXPIRED"; releaseHoldId?: string } | Rejection;
-
-export type ExpireDecision = Extract<CloseDecision, { type: "Close" }> | { type: "Keep" };
-
-function reject(code: RejectionCode, details?: Record<string, unknown>): Rejection {
-  return details ? { type: "Reject", code, details } : { type: "Reject", code };
+export interface CreateDecision {
+  type: "Create";
+  proposal: NewProposal;
 }
+
+export interface AcceptDecision {
+  type: "Accept";
+  // argumentos de catalog.reserveShirts
+  reservations: { shirtId: string; ownerId: string }[];
+  // argumentos de deals.openDeal (transfers e payment, como no OpenDealInput)
+  transfers: { shirtId: string; fromUserId: string; toUserId: string }[];
+  payment?: { payerId: string; payeeId: string; amountCents: number; holdId: string };
+}
+
+export interface CloseDecision {
+  type: "Close";
+  status: "DECLINED" | "CANCELLED" | "EXPIRED";
+  releaseHoldId?: string;
+}
+
+export type ExpireDecision = CloseDecision | { type: "Keep" };
 
 function expiresAt(now: Date): Date {
   return new Date(now.getTime() + PROPOSAL_TTL_MS);
@@ -94,31 +75,31 @@ export function decideCreateTrade(input: {
   const { authorId, offered, requested, now } = input;
 
   // RN-T01
-  if (offered.length === 0 || requested.length === 0) return reject("empty_shirt_list");
+  if (offered.length === 0 || requested.length === 0) throw proposalError("empty_shirt_list");
 
   // RN-T02
   const allIds = [...offered, ...requested].map((shirt) => shirt.id);
-  if (new Set(allIds).size !== allIds.length) return reject("duplicate_shirt");
+  if (new Set(allIds).size !== allIds.length) throw proposalError("duplicate_shirt");
 
   // RN-T03
   const notOwned = offered.find((shirt) => shirt.ownerId !== authorId);
-  if (notOwned) return reject("not_shirt_owner", { shirtId: notOwned.id });
+  if (notOwned) throw proposalError("not_shirt_owner", { shirtId: notOwned.id });
 
   // RN-T04
   const owners = new Set(requested.map((shirt) => shirt.ownerId));
-  if (owners.size > 1) return reject("multiple_recipients");
+  if (owners.size > 1) throw proposalError("multiple_recipients");
   const recipientId = requested[0]!.ownerId;
 
   // RN-T05
-  if (recipientId === authorId) return reject("self_proposal");
+  if (recipientId === authorId) throw proposalError("self_proposal");
 
   // RN-T06
   const closed = requested.find((shirt) => shirt.state !== "FREE" || !shirt.openToTrade);
-  if (closed) return reject("shirt_not_open_to_trade", { shirtId: closed.id });
+  if (closed) throw proposalError("shirt_not_open_to_trade", { shirtId: closed.id });
 
   // RN-T07
   const busy = offered.find((shirt) => shirt.state !== "FREE");
-  if (busy) return reject("shirt_unavailable", { shirtId: busy.id });
+  if (busy) throw proposalError("shirt_unavailable", { shirtId: busy.id });
 
   const requestedShirtIds = requested.map((shirt) => shirt.id);
 
@@ -146,17 +127,17 @@ export function decideCreatePurchase(input: {
   const { buyerId, shirt, listing, amountCents, now } = input;
 
   // RN-T08
-  if (!listing) return reject("listing_not_active", { shirtId: shirt.id });
+  if (!listing) throw proposalError("listing_not_active", { shirtId: shirt.id });
 
   // RN-T05
-  if (listing.sellerId === buyerId) return reject("self_proposal");
+  if (listing.sellerId === buyerId) throw proposalError("self_proposal");
 
   // RN-T09
-  if (amountCents !== listing.priceCents) return reject("price_mismatch", { priceCents: listing.priceCents });
+  if (amountCents !== listing.priceCents) throw proposalError("price_mismatch", { priceCents: listing.priceCents });
 
   // RN-T10
   if (shirt.state !== "FREE" || shirt.ownerId !== listing.sellerId) {
-    return reject("shirt_unavailable", { shirtId: shirt.id });
+    throw proposalError("shirt_unavailable", { shirtId: shirt.id });
   }
 
   return {
@@ -176,19 +157,18 @@ export function decideCreatePurchase(input: {
 }
 
 // RN-T13: só uma proposta PENDING muda de status
-function pendingOrReject(proposal: Proposal): Rejection | null {
-  return proposal.status === "PENDING" ? null : reject("proposal_not_pending", { status: proposal.status });
+function assertPending(proposal: Proposal): void {
+  if (proposal.status !== "PENDING") throw proposalError("proposal_not_pending", { status: proposal.status });
 }
 
 export function decideAccept(proposal: Proposal, actorId: string, now: Date): AcceptDecision {
   // RN-T12
-  if (actorId !== proposal.recipientId) return reject("not_recipient");
+  if (actorId !== proposal.recipientId) throw proposalError("not_recipient");
 
-  const notPending = pendingOrReject(proposal);
-  if (notPending) return notPending;
+  assertPending(proposal);
 
   // RN-T14
-  if (now >= proposal.expiresAt) return reject("proposal_expired");
+  if (now >= proposal.expiresAt) throw proposalError("proposal_expired");
 
   const { authorId, recipientId } = proposal;
   const reservations = [
@@ -201,7 +181,12 @@ export function decideAccept(proposal: Proposal, actorId: string, now: Date): Ac
     toUserId: ownerId === authorId ? recipientId : authorId,
   }));
 
-  if (proposal.amountCents && proposal.holdId) {
+  if (proposal.type === "PURCHASE") {
+    // RN-T17: compra só é aceita com o saldo do comprador já retido
+    if (!proposal.holdId || proposal.amountCents === undefined) {
+      throw proposalError("purchase_without_hold", { proposalId: proposal.id });
+    }
+
     return {
       type: "Accept",
       reservations,
@@ -222,16 +207,18 @@ function close(status: "DECLINED" | "CANCELLED" | "EXPIRED", proposal: Proposal)
 
 export function decideDecline(proposal: Proposal, actorId: string): CloseDecision {
   // RN-T12
-  if (actorId !== proposal.recipientId) return reject("not_recipient");
+  if (actorId !== proposal.recipientId) throw proposalError("not_recipient");
 
-  return pendingOrReject(proposal) ?? close("DECLINED", proposal);
+  assertPending(proposal);
+  return close("DECLINED", proposal);
 }
 
 export function decideCancel(proposal: Proposal, actorId: string): CloseDecision {
   // RN-T15
-  if (actorId !== proposal.authorId) return reject("not_author");
+  if (actorId !== proposal.authorId) throw proposalError("not_author");
 
-  return pendingOrReject(proposal) ?? close("CANCELLED", proposal);
+  assertPending(proposal);
+  return close("CANCELLED", proposal);
 }
 
 export function decideExpire(proposal: Proposal, now: Date): ExpireDecision {

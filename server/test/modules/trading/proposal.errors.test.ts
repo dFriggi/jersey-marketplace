@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { DomainError } from "../../../src/core/errors";
-import { rejectionToError } from "../../../src/modules/trading/proposal.errors";
+import { proposalError } from "../../../src/modules/trading/proposal.errors";
 
-describe("rejectionToError", () => {
+describe("proposalError", () => {
   it.each([
     ["not_recipient", "forbidden"],
     ["proposal_not_pending", "conflict"],
     ["price_mismatch", "business_rule"],
     ["empty_shirt_list", "validation"],
+    ["purchase_without_hold", "conflict"],
   ] as const)("%s vira DomainError do tipo %s", (code, kind) => {
-    const error = rejectionToError({ type: "Reject", code });
+    const error = proposalError(code);
 
     expect(error).toBeInstanceOf(DomainError);
     expect(error).toMatchObject({ kind, code });
@@ -17,8 +18,6 @@ describe("rejectionToError", () => {
   });
 
   it("leva os details da recusa", () => {
-    const error = rejectionToError({ type: "Reject", code: "price_mismatch", details: { priceCents: 35000 } });
-
-    expect(error.details).toEqual({ priceCents: 35000 });
+    expect(proposalError("price_mismatch", { priceCents: 35000 }).details).toEqual({ priceCents: 35000 });
   });
 });

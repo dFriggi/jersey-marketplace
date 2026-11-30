@@ -1,8 +1,7 @@
 import { DomainError, type ErrorKind } from "../../core/errors";
-import type { Rejection, RejectionCode } from "./proposal.rules";
 
-// cada recusa das regras vira um DomainError com status HTTP e mensagem em português
-const REJECTIONS: Record<RejectionCode, { kind: ErrorKind; message: string }> = {
+// cada recusa das regras de proposta: o tipo do erro (status HTTP) e a mensagem em português
+const PROPOSAL_ERRORS = {
   empty_shirt_list: { kind: "validation", message: "A troca precisa oferecer e pedir ao menos uma camisa" },
   duplicate_shirt: { kind: "validation", message: "A mesma camisa aparece mais de uma vez na proposta" },
   not_shirt_owner: { kind: "forbidden", message: "Você só pode oferecer camisas do seu acervo" },
@@ -16,10 +15,13 @@ const REJECTIONS: Record<RejectionCode, { kind: ErrorKind; message: string }> = 
   not_author: { kind: "forbidden", message: "Só quem fez a proposta pode cancelá-la" },
   proposal_not_pending: { kind: "conflict", message: "A proposta não está mais pendente" },
   proposal_expired: { kind: "business_rule", message: "O prazo da proposta já venceu" },
-};
+  purchase_without_hold: { kind: "conflict", message: "A compra ainda não tem o saldo do comprador retido" },
+} satisfies Record<string, { kind: ErrorKind; message: string }>;
 
-export function rejectionToError(rejection: Rejection): DomainError {
-  const { kind, message } = REJECTIONS[rejection.code];
+export type ProposalErrorCode = keyof typeof PROPOSAL_ERRORS;
 
-  return new DomainError(kind, rejection.code, message, rejection.details);
+export function proposalError(code: ProposalErrorCode, details?: Record<string, unknown>): DomainError {
+  const { kind, message } = PROPOSAL_ERRORS[code];
+
+  return new DomainError(kind, code, message, details);
 }
