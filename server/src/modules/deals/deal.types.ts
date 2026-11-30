@@ -61,3 +61,15 @@ export interface Deal {
   version: number;
   createdAt: Date;
 }
+
+// o negócio antes de ser gravado
+//status, active, version e os status das remessas e do pagamento vem dos valores padrão
+export interface NewDeal {
+  origin: { type: DealOriginType; refId: string };
+  partyIds: string[];
+  shirtIds: string[];
+  shipments: { fromUserId: string; toUserId: string; items: ShipmentItem[] }[];
+  payment?: { payerId: string; payeeId: string; amountCents: number; holdId: string };
+  shipBy: Date;
+  history: DealHistoryEntry[];
+}
