@@ -15,6 +15,10 @@ const PROPOSAL_ERRORS = {
   not_author: { kind: "forbidden", message: "Só quem fez a proposta pode cancelá-la" },
   proposal_not_pending: { kind: "conflict", message: "A proposta não está mais pendente" },
   proposal_expired: { kind: "business_rule", message: "O prazo da proposta já venceu" },
+  proposal_already_pending: {
+    kind: "conflict",
+    message: "Você já tem uma proposta pendente por essas camisas",
+  },
   purchase_without_hold: { kind: "conflict", message: "A compra ainda não tem o saldo do comprador retido" },
 } satisfies Record<string, { kind: ErrorKind; message: string }>;
 

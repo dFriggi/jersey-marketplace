@@ -1,0 +1,83 @@
+import { clock } from "../../core/clock";
+import { runInTransaction } from "../../core/database/transaction";
+import { DomainError, invalidTransition } from "../../core/errors";
+import type { Page } from "../../core/repository/base.repository";
+import * as catalog from "../catalog";
+import * as wallet from "../wallet";
+import { proposalError } from "./proposal.errors";
+import { ProposalRepository } from "./proposal.repository";
+import { decideCreatePurchase, decideCreateTrade, type NewProposal } from "./proposal.rules";
+import type { Proposal, ProposalBox } from "./proposal.types";
+
+// Shell de trading: busca os dados, pede a decisão às regras puras e executa o que ela descreve.
+// Cada escrita roda numa transação: ou tudo acontece, ou nada.
+
+const proposals = new ProposalRepository();
+
+// troca de camisas por camisas: só grava a proposta, não mexe em saldo nem em camisa
+export async function createTradeProposal(input: {
+  authorId: string;
+  offeredShirtIds: string[];
+  requestedShirtIds: string[];
+}): Promise<Proposal> {
+  return runInTransaction(async () => {
+    const offered = await catalog.getShirts(input.offeredShirtIds);
+    const requested = await catalog.getShirts(input.requestedShirtIds);
+
+    const { proposal } = decideCreateTrade({ authorId: input.authorId, offered, requested, now: clock.now() });
+
+    return insertProposal(proposal);
+  });
+}
+
+// compra direta: grava a proposta PENDING e retém o valor do comprador, na mesma transação
+export async function createPurchaseProposal(input: {
+  buyerId: string;
+  shirtId: string;
+  amountCents: number;
+}): Promise<Proposal> {
+  return runInTransaction(async () => {
+    const [shirt] = await catalog.getShirts([input.shirtId]);
+    const listing = await catalog.getActiveSaleListing(input.shirtId);
+
+    const { proposal } = decideCreatePurchase({
+      buyerId: input.buyerId,
+      shirt: shirt!,
+      listing,
+      amountCents: input.amountCents,
+      now: clock.now(),
+    });
+
+    // sem saldo, o hold lança insufficient_balance e a transação desfaz a proposta
+    const created = await insertProposal(proposal);
+    const { holdId } = await wallet.hold({
+      userId: input.buyerId,
+      amountCents: input.amountCents,
+      reason: { type: "PROPOSAL", refId: created.id },
+    });
+
+    const withHold = await proposals.attachHold(created.id, holdId);
+    if (!withHold) throw invalidTransition("proposal", created.status, "PENDING");
+
+    return withHold;
+  });
+}
+
+export function listProposals(
+  userId: string,
+  query: { box: ProposalBox; page: number; pageSize: number }
+): Promise<Page<Proposal>> {
+  return proposals.paginateFor(userId, query.box, { page: query.page, size: query.pageSize });
+}
+
+// RN-T18: o índice único parcial (autor + camisas pedidas, PENDING) vira um erro com nome de trading
+async function insertProposal(proposal: NewProposal): Promise<Proposal> {
+  try {
+    return await proposals.create(proposal);
+  } catch (error) {
+    if (error instanceof DomainError && error.code === "duplicate_authorId") {
+      throw proposalError("proposal_already_pending", { requestedShirtIds: proposal.requestedShirtIds });
+    }
+    throw error;
+  }
+}
