@@ -113,6 +113,30 @@ describe("GET /listings (vitrine)", () => {
     expect(body.total).toBe(0);
   });
 
+  // sem o escape, ".*" acharia tudo, "S.o" acharia "São" e "[MG]" acharia "M"
+  const literalQueries = ["?team=.*", "?team=S.o%20Paulo", "?size=%5BMG%5D"];
+
+  it.each(literalQueries)("caractere especial vale literalmente: %s não encontra nada", async (query) => {
+    await onSale({ team: "São Paulo", size: "M" });
+
+    const { body } = await showcase(query);
+
+    expect(body.total).toBe(0);
+  });
+
+  it("anúncios criados no mesmo instante aparecem uma vez só ao paginar", async () => {
+    const sameTime = new Date("2026-11-20T10:00:00Z");
+    for (let season = 2001; season <= 2005; season++) {
+      await onSale({ season: String(season) }, { createdAt: sameTime });
+    }
+
+    const pages = await Promise.all([1, 2, 3].map((page) => showcase(`?page=${page}&pageSize=2`)));
+    const seasons = pages.flatMap(({ body }) => body.docs.map((item: { season: string }) => item.season));
+
+    expect(seasons).toHaveLength(5);
+    expect(new Set(seasons).size).toBe(5);
+  });
+
   it("filtro vazio conta como sem filtro", async () => {
     await onSale();
 

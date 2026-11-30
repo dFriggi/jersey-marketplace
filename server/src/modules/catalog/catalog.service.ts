@@ -80,6 +80,7 @@ export async function listShowcase(query: ShowcaseQuery): Promise<Page<ShowcaseI
 
   const docs = page.docs.flatMap((listing) => {
     const shirt = shirtsById.get(listing.shirtId);
+    // anúncio sem camisa ou sem preço é dado corrompido: sai da página, mas o total continua contando ele
     if (!shirt || listing.priceCents === undefined) return [];
 
     return [

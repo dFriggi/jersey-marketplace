@@ -54,6 +54,9 @@ export class ListingRepository extends BaseRepository<ListingDoc, Listing> {
   paginateActiveSales(shirtIds: string[] | undefined, request: Omit<PageRequest, "sort">): Promise<Page<Listing>> {
     const onlyShirts = shirtIds ? { shirtId: { $in: shirtIds.map((id) => new Types.ObjectId(id)) } } : {};
 
-    return this.paginate({ type: "SALE", status: "ACTIVE", ...onlyShirts }, { ...request, sort: { createdAt: -1 } });
+    // o _id desempata anúncios criados no mesmo instante, para a paginação não repetir nem pular nenhum
+    const sort = { createdAt: -1, _id: -1 } as const;
+
+    return this.paginate({ type: "SALE", status: "ACTIVE", ...onlyShirts }, { ...request, sort });
   }
 }
