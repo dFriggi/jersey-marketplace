@@ -1,10 +1,19 @@
 import { runInTransaction } from "../../core/database/transaction";
 import { DomainError, invalidTransition } from "../../core/errors";
+import type { Page } from "../../core/repository/base.repository";
 import { AccountRepository } from "./account.repository";
 import { HoldRepository } from "./hold.repository";
-import { LedgerRepository, type LedgerRefs } from "./ledger.repository";
-import { decideRelease, decideSettle, escrowJournal, holdJournal } from "./ledger.rules";
-import type { Hold } from "./wallet.types";
+import { LedgerRepository } from "./ledger.repository";
+import {
+  availableAccount,
+  decideRelease,
+  decideSettle,
+  depositJournal,
+  escrowJournal,
+  heldAccount,
+  holdJournal,
+} from "./ledger.rules";
+import type { Hold, LedgerEntry, LedgerRefs, StatementEntry, WalletBalance } from "./wallet.types";
 
 const accounts = new AccountRepository();
 const holds = new HoldRepository();
@@ -85,6 +94,50 @@ export async function settle(holdId: string): Promise<void> {
     await accounts.creditAvailableCreating(decision.beneficiaryId, current.amountCents);
     await ledger.append(decision.journal, refsOf(current));
   });
+}
+
+// depósito fictício: entra no disponível; cria a carteira no primeiro depósito
+export async function deposit(userId: string, amountCents: number): Promise<WalletBalance> {
+  const journal = depositJournal(userId, amountCents);
+
+  return runInTransaction(async () => {
+    const account = await accounts.creditAvailableCreating(userId, amountCents);
+    await ledger.append(journal, {});
+
+    return { availableCents: account.availableCents, heldCents: account.heldCents };
+  });
+}
+
+// saldo do usuário; quem nunca depositou nem recebeu tem saldo zero
+export async function getBalance(userId: string): Promise<WalletBalance> {
+  const account = await accounts.findByUserId(userId);
+
+  return { availableCents: account?.availableCents ?? 0, heldCents: account?.heldCents ?? 0 };
+}
+
+// extrato: as linhas do disponível e do retido do usuário, mais novas primeiro
+export async function listStatement(
+  userId: string,
+  query: { page: number; pageSize: number }
+): Promise<Page<StatementEntry>> {
+  const held = heldAccount(userId);
+  const page = await ledger.paginateByAccounts([availableAccount(userId), held], {
+    page: query.page,
+    size: query.pageSize,
+  });
+
+  return { ...page, docs: page.docs.map((entry) => toStatementEntry(entry, held)) };
+}
+
+function toStatementEntry(entry: LedgerEntry, heldAccountName: string): StatementEntry {
+  return {
+    id: entry.id,
+    type: entry.type,
+    balance: entry.account === heldAccountName ? "held" : "available",
+    amountCents: entry.amountCents,
+    ...entry.refs,
+    createdAt: entry.createdAt,
+  };
 }
 
 async function findHoldOrFail(holdId: string): Promise<Hold> {
