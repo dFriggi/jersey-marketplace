@@ -1,7 +1,7 @@
 import { Types } from "mongoose";
 import { BaseRepository, type DatabaseDoc } from "../../core/repository/base.repository";
 import type { OwnerEntry } from "./catalog.rules";
-import type { ShirtSummary } from "./catalog.types";
+import type { ShirtDetails, ShirtDraft, ShirtSummary } from "./catalog.types";
 import { ShirtModel, type ShirtDoc } from "./shirt.model";
 
 export class ShirtRepository extends BaseRepository<ShirtDoc, ShirtSummary> {
@@ -20,6 +20,39 @@ export class ShirtRepository extends BaseRepository<ShirtDoc, ShirtSummary> {
       photos: doc.photos,
       openToTrade: doc.openToTrade,
       state: doc.state,
+    };
+  }
+
+  // grava a camisa nova; ela nasce FREE e na versão 0 (padrões da model)
+  create(draft: ShirtDraft): Promise<ShirtSummary> {
+    return this.insert({
+      ...draft,
+      ownerId: new Types.ObjectId(draft.ownerId),
+      ownerHistory: draft.ownerHistory.map((entry) => ({ ...entry, userId: new Types.ObjectId(entry.userId) })),
+    });
+  }
+
+  // a camisa completa, com a procedência; null quando não existe
+  async findDetails(id: string): Promise<ShirtDetails | null> {
+    if (!Types.ObjectId.isValid(id)) return null;
+
+    const doc = await this.model.findById(id).session(this.session).lean<DatabaseDoc<ShirtDoc>>();
+    if (!doc) return null;
+
+    return {
+      ...this.toEntity(doc),
+      country: doc.country,
+      league: doc.league,
+      kind: doc.kind,
+      edition: doc.edition,
+      description: doc.description,
+      ownerHistory: doc.ownerHistory.map((entry) => ({
+        userId: String(entry.userId),
+        acquiredAt: entry.acquiredAt,
+        via: entry.via,
+        dealId: entry.dealId ? String(entry.dealId) : undefined,
+      })),
+      createdAt: doc.createdAt,
     };
   }
 
