@@ -21,6 +21,8 @@ describe("rotas de proposta", () => {
   it.each([
     ["post", "/proposals"],
     ["get", "/proposals"],
+    ["patch", "/proposals/6650a1b2c3d4e5f6a7b8c9d0/decline"],
+    ["patch", "/proposals/6650a1b2c3d4e5f6a7b8c9d0/cancel"],
   ] as const)("%s %s sem login responde 401", async (method, path) => {
     await request(app)[method](path).expect(401);
   });
@@ -146,6 +148,65 @@ describe("rotas de proposta", () => {
       const ana = await loggedIn("Ana");
 
       await ana.agent.get(`/proposals${query}`).expect(400);
+    });
+  });
+
+  describe("PATCH /proposals/:id/decline e /cancel", () => {
+    async function aPurchase() {
+      const ana = await loggedIn("Ana");
+      const bia = await loggedIn("Bia");
+      const shirtId = await aShirt(bia.userId);
+      await aSaleListing(shirtId, bia.userId, 35000);
+      await aWallet(ana.userId, 50000);
+      const { body } = await ana.agent
+        .post("/proposals")
+        .send({ type: "PURCHASE", shirtId, amountCents: 35000 })
+        .expect(201);
+      return { ana, bia, proposalId: body.id as string };
+    }
+
+    it("a vendedora recusa: 200 DECLINED e o saldo do comprador volta", async () => {
+      const { ana, bia, proposalId } = await aPurchase();
+
+      const { body } = await bia.agent.patch(`/proposals/${proposalId}/decline`).expect(200);
+
+      expect(body).toMatchObject({ id: proposalId, status: "DECLINED" });
+      expect(await balanceOf(ana.userId)).toEqual({ availableCents: 50000, heldCents: 0 });
+    });
+
+    it("o comprador cancela: 200 CANCELLED e o saldo volta", async () => {
+      const { ana, proposalId } = await aPurchase();
+
+      const { body } = await ana.agent.patch(`/proposals/${proposalId}/cancel`).expect(200);
+
+      expect(body.status).toBe("CANCELLED");
+      expect(await balanceOf(ana.userId)).toEqual({ availableCents: 50000, heldCents: 0 });
+    });
+
+    it.each([
+      ["o comprador recusando", "decline", "ana", "not_recipient"],
+      ["a vendedora cancelando", "cancel", "bia", "not_author"],
+    ] as const)("%s responde 403 %s", async (_case, action, who, code) => {
+      const users = await aPurchase();
+
+      const { body } = await users[who].agent.patch(`/proposals/${users.proposalId}/${action}`).expect(403);
+
+      expect(body.error.code).toBe(code);
+    });
+
+    it("fechar duas vezes: a segunda responde 409 proposal_not_pending", async () => {
+      const { ana, proposalId } = await aPurchase();
+      await ana.agent.patch(`/proposals/${proposalId}/cancel`).expect(200);
+
+      const { body } = await ana.agent.patch(`/proposals/${proposalId}/cancel`).expect(409);
+
+      expect(body.error.code).toBe("proposal_not_pending");
+    });
+
+    it.each(["6650a1b2c3d4e5f6a7b8c9d0", "abc"])("proposta inexistente %s responde 404", async (id) => {
+      const ana = await loggedIn("Ana");
+
+      await ana.agent.patch(`/proposals/${id}/cancel`).expect(404);
     });
   });
 });

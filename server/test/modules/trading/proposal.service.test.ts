@@ -3,8 +3,10 @@ import { fixedClock, setClock } from "../../../src/core/clock";
 import { HoldModel } from "../../../src/modules/wallet/hold.model";
 import { ProposalModel } from "../../../src/modules/trading/proposal.model";
 import {
+  cancelProposal,
   createPurchaseProposal,
   createTradeProposal,
+  declineProposal,
   listProposals,
 } from "../../../src/modules/trading/proposal.service";
 import { useTestDatabase } from "../../helpers/database";
@@ -106,6 +108,68 @@ describe("proposal.service", () => {
       await expect(createPurchaseProposal({ buyerId: buyer, shirtId, amountCents: 100 })).rejects.toMatchObject({
         code: "price_mismatch",
       });
+      expect(await HoldModel.countDocuments()).toBe(0);
+    });
+  });
+
+  describe("recusar e cancelar", () => {
+    it("quando a vendedora recusa, a proposta fica DECLINED e o saldo do comprador volta", async () => {
+      const { seller, buyer, proposal } = await aPurchase();
+
+      const declined = await declineProposal(proposal.id, seller);
+
+      expect(declined).toMatchObject({ status: "DECLINED" });
+      expect(declined.closedAt).toBeInstanceOf(Date);
+      expect(await balanceOf(buyer)).toEqual({ availableCents: 50000, heldCents: 0 });
+    });
+
+    it("quando o comprador cancela, a proposta fica CANCELLED e o saldo volta", async () => {
+      const { buyer, proposal } = await aPurchase();
+
+      await expect(cancelProposal(proposal.id, buyer)).resolves.toMatchObject({ status: "CANCELLED" });
+      expect(await balanceOf(buyer)).toEqual({ availableCents: 50000, heldCents: 0 });
+    });
+
+    it("o comprador não pode recusar a própria proposta (403) e nada muda", async () => {
+      const { buyer, proposal } = await aPurchase();
+
+      await expect(declineProposal(proposal.id, buyer)).rejects.toMatchObject({ kind: "forbidden" });
+      expect(await balanceOf(buyer)).toEqual({ availableCents: 15000, heldCents: 35000 });
+    });
+
+    it("cancelar duas vezes: a segunda é recusada (409)", async () => {
+      const { buyer, proposal } = await aPurchase();
+      await cancelProposal(proposal.id, buyer);
+
+      await expect(cancelProposal(proposal.id, buyer)).rejects.toMatchObject({ code: "proposal_not_pending" });
+    });
+
+    it("proposta inexistente vira 404", async () => {
+      await expect(cancelProposal(newUserId(), newUserId())).rejects.toMatchObject({ code: "proposal_not_found" });
+    });
+
+    it("recusa e cancelamento ao mesmo tempo: só um fecha e o saldo volta uma vez", async () => {
+      const { seller, buyer, proposal } = await aPurchase();
+
+      const results = await Promise.allSettled([
+        declineProposal(proposal.id, seller),
+        cancelProposal(proposal.id, buyer),
+      ]);
+
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(await balanceOf(buyer)).toEqual({ availableCents: 50000, heldCents: 0 });
+    });
+
+    it("na troca, recusar só fecha a proposta (não há saldo retido)", async () => {
+      const ana = newUserId();
+      const bia = newUserId();
+      const proposal = await createTradeProposal({
+        authorId: ana,
+        offeredShirtIds: [await aShirt(ana)],
+        requestedShirtIds: [await aShirt(bia)],
+      });
+
+      await expect(declineProposal(proposal.id, bia)).resolves.toMatchObject({ status: "DECLINED" });
       expect(await HoldModel.countDocuments()).toBe(0);
     });
   });
