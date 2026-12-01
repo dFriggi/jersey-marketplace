@@ -2,7 +2,13 @@ import { Router } from "express";
 import { z } from "zod";
 import { currentUser, requireAuth } from "../../core/http/auth";
 import { validate } from "../../core/http/validate";
-import { createPurchaseProposal, createTradeProposal, listProposals } from "./proposal.service";
+import {
+  cancelProposal,
+  createPurchaseProposal,
+  createTradeProposal,
+  declineProposal,
+  listProposals,
+} from "./proposal.service";
 import { PROPOSAL_BOXES, type Proposal } from "./proposal.types";
 
 // a rota confere o formato; quem pode propor e o que pode ser pedido fica nas regras
@@ -18,6 +24,9 @@ const ListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(20),
 });
+
+// no Express 5 o tipo de req.params aceita lista; o Zod garante que o id chegou como texto
+const IdParamSchema = z.object({ id: z.string().min(1) });
 
 // o que o cliente vê de uma proposta: sem a chave interna nem a versão
 function toView(proposal: Proposal) {
@@ -48,4 +57,16 @@ proposalsRouter.get("/proposals", requireAuth, async (req, res) => {
   const page = await listProposals(currentUser(req).id, query);
 
   res.json({ ...page, docs: page.docs.map(toView) });
+});
+
+proposalsRouter.patch("/proposals/:id/decline", requireAuth, async (req, res) => {
+  const { id } = validate(IdParamSchema, req.params);
+
+  res.json(toView(await declineProposal(id, currentUser(req).id)));
+});
+
+proposalsRouter.patch("/proposals/:id/cancel", requireAuth, async (req, res) => {
+  const { id } = validate(IdParamSchema, req.params);
+
+  res.json(toView(await cancelProposal(id, currentUser(req).id)));
 });

@@ -6,7 +6,14 @@ import * as catalog from "../catalog";
 import * as wallet from "../wallet";
 import { proposalError } from "./proposal.errors";
 import { ProposalRepository } from "./proposal.repository";
-import { decideCreatePurchase, decideCreateTrade, type NewProposal } from "./proposal.rules";
+import {
+  decideCancel,
+  decideCreatePurchase,
+  decideCreateTrade,
+  decideDecline,
+  type CloseDecision,
+  type NewProposal,
+} from "./proposal.rules";
 import type { Proposal, ProposalBox } from "./proposal.types";
 
 // Shell de trading: busca os dados, pede a decisão às regras puras e executa o que ela descreve.
@@ -63,6 +70,16 @@ export async function createPurchaseProposal(input: {
   });
 }
 
+// quem recebeu recusa; na compra, o valor retido volta para o comprador
+export function declineProposal(proposalId: string, actorId: string): Promise<Proposal> {
+  return closeProposal(proposalId, (proposal) => decideDecline(proposal, actorId));
+}
+
+// quem fez cancela; na compra, o valor retido volta para ele
+export function cancelProposal(proposalId: string, actorId: string): Promise<Proposal> {
+  return closeProposal(proposalId, (proposal) => decideCancel(proposal, actorId));
+}
+
 export function listProposals(
   userId: string,
   query: { box: ProposalBox; page: number; pageSize: number }
@@ -80,4 +97,20 @@ async function insertProposal(proposal: NewProposal): Promise<Proposal> {
     }
     throw error;
   }
+}
+
+// fecha a proposta e devolve o saldo retido, na mesma transação
+async function closeProposal(proposalId: string, decide: (proposal: Proposal) => CloseDecision): Promise<Proposal> {
+  return runInTransaction(async () => {
+    const proposal = await proposals.findByIdOrFail(proposalId);
+    const decision = decide(proposal);
+
+    // compare-and-set: se outra ação fechou ou aceitou a proposta depois da leitura, esta perde
+    const closed = await proposals.close(proposal, decision.status, clock.now());
+    if (!closed) throw proposalError("proposal_not_pending", { proposalId });
+
+    if (decision.releaseHoldId) await wallet.release(decision.releaseHoldId);
+
+    return closed;
+  });
 }
