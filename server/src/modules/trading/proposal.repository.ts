@@ -58,6 +58,14 @@ export class ProposalRepository extends BaseRepository<ProposalDoc, Proposal> {
     );
   }
 
+  // compare-and-set: PENDING -> ACCEPTED com o negócio aberto; null quando outra ação chegou antes
+  accept(proposal: Proposal, dealId: string, closedAt: Date): Promise<Proposal | null> {
+    return this.compareAndSet(
+      { _id: toObjectId(proposal.id), status: "PENDING", version: proposal.version },
+      { $set: { status: "ACCEPTED", dealId: toObjectId(dealId), closedAt }, $inc: { version: 1 } }
+    );
+  }
+
   // propostas recebidas ou enviadas pelo usuário, mais novas primeiro; o _id desempata
   paginateFor(userId: string, box: ProposalBox, request: Omit<PageRequest, "sort">): Promise<Page<Proposal>> {
     if (!Types.ObjectId.isValid(userId)) return Promise.resolve({ docs: [], total: 0, ...request });
