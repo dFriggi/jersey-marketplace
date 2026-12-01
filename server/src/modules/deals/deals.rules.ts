@@ -1,5 +1,5 @@
-import { DomainError } from "../../core/errors";
-import type { NewDeal, ShipmentItem } from "./deal.types";
+import { DomainError, invalidTransition } from "../../core/errors";
+import type { Deal, DealHistoryEntry, DealStatus, NewDeal, Shipment, ShipmentItem } from "./deal.types";
 
 // RN-07, quem deve enviar tem 5 dias a partir da abertura do negócio
 export const SHIPPING_DEADLINE_MS = 5 * 24 * 60 * 60 * 1000;
@@ -87,5 +87,60 @@ export function planDeal(input: OpenDealInput, shirts: readonly ShirtCopyFacts[]
     payment,
     shipBy: new Date(now.getTime() + SHIPPING_DEADLINE_MS), // RN-07
     history: [{ status: "AWAITING_SHIPMENT", at: now }],
+  };
+}
+
+// Enquanto não conclui nem cancela, o status do negócio sai das remessas
+export function statusFromShipments(shipments: readonly Pick<Shipment, "status">[]): DealStatus {
+  if (shipments.every((shipment) => shipment.status === "RECEIVED")) return "COMPLETED";
+  if (shipments.every((shipment) => shipment.status !== "PENDING")) return "IN_TRANSIT";
+  return "AWAITING_SHIPMENT";
+}
+
+export type DealFacts = Pick<Deal, "status" | "partyIds" | "shipments" | "shipBy">;
+
+// o que muda no negócio quando uma remessa sai
+export interface ShipmentUpdate {
+  index: number; //posição da remessa em deal.shipments
+  trackingCode: string;
+  shippedAt: Date;
+  statusChange?: DealHistoryEntry;
+}
+
+const CLOSED_STATUSES: readonly DealStatus[] = ["COMPLETED", "CANCELLED"];
+
+// RN-08. Quem envia marca a própria remessa como enviada, com o código de rastreio, até o fim do prazo
+export function planShipment(deal: DealFacts, userId: string, trackingCode: string, now: Date): ShipmentUpdate {
+  if (!deal.partyIds.includes(userId)) {
+    throw new DomainError("forbidden", "not_deal_party", "Você não participa deste negócio");
+  }
+
+  if (CLOSED_STATUSES.includes(deal.status)) {
+    throw new DomainError("conflict", "deal_closed", "O negócio já foi concluído ou cancelado");
+  }
+
+  const shipment = deal.shipments.find((candidate) => candidate.fromUserId === userId);
+  if (!shipment) {
+    throw new DomainError("business_rule", "nothing_to_ship", "Você não tem camisas para enviar neste negócio");
+  }
+  const index = deal.shipments.indexOf(shipment);
+
+  if (shipment.status !== "PENDING") throw invalidTransition("shipment", shipment.status, "SHIPPED");
+
+  if (now.getTime() > deal.shipBy.getTime()) {
+    throw new DomainError("business_rule", "shipping_deadline_passed", "O prazo de envio acabou", {
+      shipBy: deal.shipBy,
+    });
+  }
+
+  // o status novo é calculado com esta remessa já enviada
+  const shipments = deal.shipments.map((other, i) => (i === index ? { status: "SHIPPED" as const } : other));
+  const status = statusFromShipments(shipments);
+
+  return {
+    index,
+    trackingCode,
+    shippedAt: now,
+    ...(status !== deal.status ? { statusChange: { status, at: now } } : {}),
   };
 }
