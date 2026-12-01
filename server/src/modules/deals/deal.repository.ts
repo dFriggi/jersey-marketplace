@@ -2,6 +2,7 @@ import { Types } from "mongoose";
 import { BaseRepository, type DatabaseDoc } from "../../core/repository/base.repository";
 import { DealModel, type DealDoc } from "./deal.model";
 import type { Deal, NewDeal } from "./deal.types";
+import type { ShipmentUpdate } from "./deals.rules";
 
 const objectId = (id: string) => new Types.ObjectId(id);
 
@@ -68,5 +69,27 @@ export class DealRepository extends BaseRepository<DealDoc, Deal> {
       shipBy: deal.shipBy,
       history: deal.history,
     });
+  }
+
+  // PENDING -> SHIPPED decidido pela regra, null quando o negocio mudou desde a leitura
+  // a versão vai no filtro porque o status novo foi calculado olhando todas as remessas,
+  // se a outra parte enviar no meio, esta decisão fica velha e não pode ser gravada
+  markShipped(dealId: string, expectedVersion: number, update: ShipmentUpdate): Promise<Deal | null> {
+    const shipment = `shipments.${update.index}`;
+    const { statusChange } = update;
+
+    return this.compareAndSet(
+      { _id: objectId(dealId), version: expectedVersion },
+      {
+        $set: {
+          [`${shipment}.status`]: "SHIPPED",
+          [`${shipment}.trackingCode`]: update.trackingCode,
+          [`${shipment}.shippedAt`]: update.shippedAt,
+          ...(statusChange ? { status: statusChange.status } : {}),
+        },
+        ...(statusChange ? { $push: { history: statusChange } } : {}),
+        $inc: { version: 1 },
+      }
+    );
   }
 }

@@ -2,6 +2,7 @@ import cookieParser from "cookie-parser";
 import express from "express";
 import { errorHandler } from "./core/http/error-handler";
 import { catalogRouter } from "./modules/catalog";
+import { dealsRouter } from "./modules/deals";
 import { proposalsRouter } from "./modules/trading";
 import { usersRouter } from "./modules/users";
 
@@ -19,6 +20,7 @@ export function createApp() {
   app.use(usersRouter);
   app.use(catalogRouter);
   app.use(proposalsRouter);
+  app.use(dealsRouter);
 
   app.use(errorHandler);
 

@@ -2,7 +2,8 @@ import { Types } from "mongoose";
 import { describe, expect, it } from "vitest";
 import { DealModel } from "../../../src/modules/deals/deal.model";
 import { DealRepository } from "../../../src/modules/deals/deal.repository";
-import type { NewDeal } from "../../../src/modules/deals/deal.types";
+import type { DealHistoryEntry, NewDeal } from "../../../src/modules/deals/deal.types";
+import type { ShipmentUpdate } from "../../../src/modules/deals/deals.rules";
 import { useTestDatabase } from "../../helpers/database";
 
 const repository = new DealRepository();
@@ -12,6 +13,7 @@ const buyer = newId();
 const seller = newId();
 const SHIP_BY = new Date("2026-12-01T12:00:00Z");
 const OPENED_AT = new Date("2026-11-26T12:00:00Z");
+const SHIPPED_AT = new Date("2026-11-27T12:00:00Z");
 
 const shirtItem = (shirtId: string) => ({ shirtId, team: "São Paulo", season: "2005", size: "M", condition: "Nova" });
 
@@ -88,6 +90,82 @@ describe("DealRepository", () => {
 
     await expect(repository.create(aPurchase({ origin: first.origin }))).rejects.toMatchObject({
       kind: "conflict",
+    });
+  });
+
+  describe("markShipped", () => {
+    function aTrade(): NewDeal {
+      const sellerShirt = newId();
+      const buyerShirt = newId();
+      return aPurchase({
+        shirtIds: [sellerShirt, buyerShirt],
+        shipments: [
+          { fromUserId: seller, toUserId: buyer, items: [shirtItem(sellerShirt)] },
+          { fromUserId: buyer, toUserId: seller, items: [shirtItem(buyerShirt)] },
+        ],
+        payment: undefined,
+      });
+    }
+
+    const inTransit: DealHistoryEntry = { status: "IN_TRANSIT", at: SHIPPED_AT };
+    const shipped = (index: number, statusChange?: DealHistoryEntry): ShipmentUpdate => ({
+      index,
+      trackingCode: `BR${index}`,
+      shippedAt: SHIPPED_AT,
+      ...(statusChange ? { statusChange } : {}),
+    });
+
+    it("marca a remessa como enviada, muda o status, registra no histórico e sobe a versão", async () => {
+      const deal = await repository.create(aPurchase());
+
+      const updated = await repository.markShipped(deal.id, 0, shipped(0, inTransit));
+
+      expect(updated).toEqual({
+        ...deal,
+        shipments: [{ ...deal.shipments[0], status: "SHIPPED", trackingCode: "BR0", shippedAt: SHIPPED_AT }],
+        status: "IN_TRANSIT",
+        history: [...deal.history, inTransit],
+        version: 1,
+      });
+    });
+
+    it("sem statusChange, só a remessa muda. O status e o histórico ficam como estavam", async () => {
+      const deal = await repository.create(aTrade());
+
+      const updated = await repository.markShipped(deal.id, 0, shipped(1));
+
+      expect(updated?.shipments.map((shipment) => shipment.status)).toEqual(["PENDING", "SHIPPED"]);
+      expect(updated).toMatchObject({ status: "AWAITING_SHIPMENT", history: deal.history, version: 1 });
+    });
+
+    it("com a versão desatualizada, devolve null e não grava nada", async () => {
+      const deal = await repository.create(aTrade());
+      await repository.markShipped(deal.id, 0, shipped(0));
+
+      expect(await repository.markShipped(deal.id, 0, shipped(1, inTransit))).toBeNull();
+
+      const stored = await repository.findById(deal.id);
+      expect(stored?.shipments.map((shipment) => shipment.status)).toEqual(["SHIPPED", "PENDING"]);
+      expect(stored).toMatchObject({ status: "AWAITING_SHIPMENT", history: deal.history, version: 1 });
+    });
+
+    it("negócio inexistente devolve null", async () => {
+      expect(await repository.markShipped(newId(), 0, shipped(0, inTransit))).toBeNull();
+    });
+
+    it("as duas partes enviando ao mesmo tempo, com a mesma versão, só uma grava", async () => {
+      const deal = await repository.create(aTrade());
+
+      const results = await Promise.allSettled([
+        repository.markShipped(deal.id, 0, shipped(0)),
+        repository.markShipped(deal.id, 0, shipped(1)),
+      ]);
+
+      const written = results.filter((result) => result.status === "fulfilled" && result.value !== null);
+      expect(written).toHaveLength(1);
+      const stored = await repository.findById(deal.id);
+      expect(stored?.shipments.filter((shipment) => shipment.status === "SHIPPED")).toHaveLength(1);
+      expect(stored?.version).toBe(1);
     });
   });
 });
