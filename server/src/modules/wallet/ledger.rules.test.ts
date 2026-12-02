@@ -4,6 +4,7 @@ import {
   balancedJournal,
   decideRelease,
   decideSettle,
+  depositJournal,
   escrowJournal,
   holdJournal,
 } from "./ledger.rules";
@@ -136,6 +137,32 @@ describe("regras da carteira", () => {
 
       expect(sum(lines)).toBe(0);
       expect(sum(escrow)).toBe(0);
+    });
+  });
+
+  describe("RN-W08: depositar", () => {
+    it("tira da conta externa e põe no disponível do usuário", () => {
+      expect(depositJournal(USER, 50000)).toEqual({
+        type: "DEPOSIT",
+        lines: [
+          { account: "external", amountCents: -50000 },
+          { account: `user:${USER}:available`, amountCents: 50000 },
+        ],
+      });
+    });
+
+    it("aceita exatamente o teto de R$ 100.000,00", () => {
+      expect(() => depositJournal(USER, 10_000_000)).not.toThrow();
+    });
+
+    it("recusa acima do teto com deposit_limit_exceeded", () => {
+      expect(() => depositJournal(USER, 10_000_001)).toThrow(
+        expect.objectContaining({ kind: "business_rule", code: "deposit_limit_exceeded" })
+      );
+    });
+
+    it.each([0, -1, 10.5])("recusa %s com invalid_amount", (amountCents) => {
+      expect(() => depositJournal(USER, amountCents)).toThrow(expect.objectContaining({ code: "invalid_amount" }));
     });
   });
 });

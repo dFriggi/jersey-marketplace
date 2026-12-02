@@ -6,6 +6,12 @@ import type { Hold, Journal, LedgerLine } from "./wallet.types";
 
 export const ESCROW_ACCOUNT = "escrow";
 
+// dinheiro de fora do sistema: é de onde sai o depósito fictício
+export const EXTERNAL_ACCOUNT = "external";
+
+// teto de cada depósito fictício: R$ 100.000,00
+export const MAX_DEPOSIT_CENTS = 10_000_000;
+
 export function availableAccount(userId: string): string {
   return `user:${userId}:available`;
 }
@@ -102,4 +108,20 @@ export function decideSettle(hold: Pick<Hold, "amountCents" | "status" | "benefi
       { account: availableAccount(hold.beneficiaryId), amountCents: hold.amountCents },
     ]),
   };
+}
+
+// RN-W08: depositar tira da conta externa e põe no disponível do usuário, até o teto por depósito
+export function depositJournal(userId: string, amountCents: number): Journal {
+  assertValidAmount(amountCents);
+
+  if (amountCents > MAX_DEPOSIT_CENTS) {
+    throw new DomainError("business_rule", "deposit_limit_exceeded", "O depósito máximo é de R$ 100.000,00", {
+      maxCents: MAX_DEPOSIT_CENTS,
+    });
+  }
+
+  return balancedJournal("DEPOSIT", [
+    { account: EXTERNAL_ACCOUNT, amountCents: -amountCents },
+    { account: availableAccount(userId), amountCents },
+  ]);
 }

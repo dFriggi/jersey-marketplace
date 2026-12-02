@@ -33,3 +33,39 @@ export interface Journal {
   type: LedgerEntryType;
   lines: LedgerLine[];
 }
+
+// uma linha gravada no ledger, como o wallet enxerga
+export interface LedgerEntry {
+  id: string;
+  journalId: string;
+  account: string;
+  amountCents: number;
+  type: LedgerEntryType;
+  refs: LedgerRefs;
+  createdAt: Date;
+}
+
+// a que o lançamento se refere, com ids em texto
+export interface LedgerRefs {
+  holdId?: string;
+  proposalId?: string;
+  dealId?: string;
+}
+
+// o saldo como a rota devolve; sem carteira, tudo zero
+export interface WalletBalance {
+  availableCents: number;
+  heldCents: number;
+}
+
+// uma linha do extrato do usuário: de qual parte do saldo ela é e quanto entrou ou saiu
+export interface StatementEntry {
+  id: string;
+  type: LedgerEntryType;
+  balance: "available" | "held";
+  amountCents: number;
+  holdId?: string;
+  proposalId?: string;
+  dealId?: string;
+  createdAt: Date;
+}
