@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { planDeal, type OpenDealInput, type ShirtCopyFacts } from "./deals.rules";
+import type { Shipment, ShipmentStatus } from "./deal.types";
+import {
+  planDeal,
+  planShipment,
+  statusFromShipments,
+  type DealFacts,
+  type OpenDealInput,
+  type ShirtCopyFacts,
+} from "./deals.rules";
 
 const NOW = new Date("2026-11-29T12:00:00Z");
 const FIVE_DAYS_LATER = new Date("2026-12-04T12:00:00Z");
@@ -134,5 +142,105 @@ describe("planDeal: abertura do negócio", () => {
     ],
   ])("recusa %s", (_case, input, shirts, code) => {
     expectRejected(input, shirts, code);
+  });
+});
+
+describe("statusFromShipments, status do negócio pelas remessas", () => {
+  it.each<[ShipmentStatus[], string]>([
+    [["PENDING"], "AWAITING_SHIPMENT"],
+    [["SHIPPED"], "IN_TRANSIT"],
+    [["RECEIVED"], "COMPLETED"],
+    [["PENDING", "PENDING"], "AWAITING_SHIPMENT"],
+    [["SHIPPED", "PENDING"], "AWAITING_SHIPMENT"],
+    [["RECEIVED", "PENDING"], "AWAITING_SHIPMENT"],
+    [["SHIPPED", "SHIPPED"], "IN_TRANSIT"],
+    [["RECEIVED", "SHIPPED"], "IN_TRANSIT"],
+    [["RECEIVED", "RECEIVED"], "COMPLETED"],
+  ])("remessas %j: %s", (statuses, expected) => {
+    expect(statusFromShipments(statuses.map((status) => ({ status })))).toBe(expected);
+  });
+});
+
+describe("planShipment, envio de uma remessa (RN-08)", () => {
+  const remessa = (fromUserId: string, toUserId: string, status: ShipmentStatus = "PENDING"): Shipment => ({
+    fromUserId,
+    toUserId,
+    items: [],
+    status,
+  });
+
+  const sale = (overrides: Partial<DealFacts> = {}): DealFacts => ({
+    status: "AWAITING_SHIPMENT",
+    partyIds: [bia, ana],
+    shipments: [remessa(bia, ana)],
+    shipBy: FIVE_DAYS_LATER,
+    ...overrides,
+  });
+
+  const trade = (anaSends: ShipmentStatus = "PENDING", biaSends: ShipmentStatus = "PENDING"): DealFacts =>
+    sale({ partyIds: [ana, bia], shipments: [remessa(ana, bia, anaSends), remessa(bia, ana, biaSends)] });
+
+  it("o vendedor envia com o código de rastreio e o negócio vira IN_TRANSIT", () => {
+    expect(planShipment(sale(), bia, "BR123", NOW)).toEqual({
+      index: 0,
+      trackingCode: "BR123",
+      shippedAt: NOW,
+      statusChange: { status: "IN_TRANSIT", at: NOW },
+    });
+  });
+
+  it("a primeira remessa sai e o negócio continua esperando a outra", () => {
+    const update = planShipment(trade(), bia, "BR123", NOW);
+
+    expect(update).toEqual({ index: 1, trackingCode: "BR123", shippedAt: NOW });
+    expect(update).not.toHaveProperty("statusChange");
+  });
+
+  it.each<ShipmentStatus>(["SHIPPED", "RECEIVED"])(
+    "com a outra remessa %s, a segunda sai e o negócio vira IN_TRANSIT",
+    (anaSends) => {
+      expect(planShipment(trade(anaSends), bia, "BR123", NOW).statusChange).toEqual({ status: "IN_TRANSIT", at: NOW });
+    }
+  );
+
+  it("ainda pode enviar no último instante do prazo", () => {
+    expect(planShipment(sale(), bia, "BR123", FIVE_DAYS_LATER).shippedAt).toEqual(FIVE_DAYS_LATER);
+  });
+
+  const ONE_MS_LATE = new Date(FIVE_DAYS_LATER.getTime() + 1);
+
+  it.each<[string, DealFacts, string, Date, string, string]>([
+    ["quem não participa", sale(), "carla", NOW, "forbidden", "not_deal_party"],
+    [
+      "quem não participa, mesmo com o negócio cancelado",
+      sale({ status: "CANCELLED" }),
+      "carla",
+      NOW,
+      "forbidden",
+      "not_deal_party",
+    ],
+    ["o comprador, que não tem o que enviar", sale(), ana, NOW, "business_rule", "nothing_to_ship"],
+    ["negócio cancelado", sale({ status: "CANCELLED" }), bia, NOW, "conflict", "deal_closed"],
+    ["negócio concluído", sale({ status: "COMPLETED" }), bia, NOW, "conflict", "deal_closed"],
+    [
+      "remessa já enviada",
+      sale({ shipments: [remessa(bia, ana, "SHIPPED")] }),
+      bia,
+      NOW,
+      "conflict",
+      "invalid_transition",
+    ],
+    ["remessa já recebida", trade("RECEIVED"), ana, NOW, "conflict", "invalid_transition"],
+    [
+      "remessa já enviada, mesmo depois do prazo",
+      sale({ shipments: [remessa(bia, ana, "SHIPPED")] }),
+      bia,
+      ONE_MS_LATE,
+      "conflict",
+      "invalid_transition",
+    ],
+    ["1 ms depois do prazo", sale(), bia, ONE_MS_LATE, "business_rule", "shipping_deadline_passed"],
+  ])("recusa %s", (_case, deal, userId, now, kind, code) => {
+    expect(() => planShipment(deal, userId, "BR123", now)).toThrow(expect.objectContaining({ kind, code }));
   });
 });

@@ -1,0 +1,68 @@
+import { Types } from "mongoose";
+import { BaseRepository, type DatabaseDoc, type Page, type PageRequest } from "../../core/repository/base.repository";
+import { ProposalModel, type ProposalDoc } from "./proposal.model";
+import type { NewProposal } from "./proposal.rules";
+import type { Proposal, ProposalBox } from "./proposal.types";
+
+const toObjectId = (id: string) => new Types.ObjectId(id);
+
+export class ProposalRepository extends BaseRepository<ProposalDoc, Proposal> {
+  constructor() {
+    super(ProposalModel);
+  }
+
+  protected toEntity(doc: DatabaseDoc<ProposalDoc>): Proposal {
+    return {
+      id: String(doc._id),
+      type: doc.type,
+      authorId: String(doc.authorId),
+      recipientId: String(doc.recipientId),
+      offeredShirtIds: doc.offeredShirtIds.map(String),
+      requestedShirtIds: doc.requestedShirtIds.map(String),
+      requestedKey: doc.requestedKey,
+      listingId: doc.listingId ? String(doc.listingId) : undefined,
+      amountCents: doc.amountCents,
+      holdId: doc.holdId ? String(doc.holdId) : undefined,
+      status: doc.status,
+      expiresAt: doc.expiresAt,
+      dealId: doc.dealId ? String(doc.dealId) : undefined,
+      closedAt: doc.closedAt,
+      version: doc.version,
+      createdAt: doc.createdAt,
+    };
+  }
+
+  create(proposal: NewProposal): Promise<Proposal> {
+    return this.insert({
+      ...proposal,
+      authorId: toObjectId(proposal.authorId),
+      recipientId: toObjectId(proposal.recipientId),
+      offeredShirtIds: proposal.offeredShirtIds.map(toObjectId),
+      requestedShirtIds: proposal.requestedShirtIds.map(toObjectId),
+      listingId: proposal.listingId ? toObjectId(proposal.listingId) : undefined,
+    });
+  }
+
+  attachHold(proposalId: string, holdId: string): Promise<Proposal | null> {
+    return this.compareAndSet(
+      { _id: toObjectId(proposalId), status: "PENDING" },
+      { $set: { holdId: toObjectId(holdId) }, $inc: { version: 1 } }
+    );
+  }
+
+  // compare-and-set: só fecha se a proposta ainda estiver PENDING na versão lida; null quando perdeu a corrida
+  close(proposal: Proposal, status: "DECLINED" | "CANCELLED" | "EXPIRED", closedAt: Date): Promise<Proposal | null> {
+    return this.compareAndSet(
+      { _id: toObjectId(proposal.id), status: "PENDING", version: proposal.version },
+      { $set: { status, closedAt }, $inc: { version: 1 } }
+    );
+  }
+
+  // propostas recebidas ou enviadas pelo usuário, mais novas primeiro; o _id desempata
+  paginateFor(userId: string, box: ProposalBox, request: Omit<PageRequest, "sort">): Promise<Page<Proposal>> {
+    if (!Types.ObjectId.isValid(userId)) return Promise.resolve({ docs: [], total: 0, ...request });
+
+    const field = box === "received" ? "recipientId" : "authorId";
+    return this.paginate({ [field]: toObjectId(userId) }, { ...request, sort: { createdAt: -1, _id: -1 } });
+  }
+}

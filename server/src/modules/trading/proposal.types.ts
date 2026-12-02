@@ -28,3 +28,7 @@ export interface Proposal {
   version: number;
   createdAt: Date;
 }
+
+// caixa de propostas: as que o usuário recebeu ou as que ele enviou
+export const PROPOSAL_BOXES = ["received", "sent"] as const;
+export type ProposalBox = (typeof PROPOSAL_BOXES)[number];
