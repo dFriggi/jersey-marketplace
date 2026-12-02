@@ -11,6 +11,7 @@ import {
   decideCreatePurchase,
   decideCreateTrade,
   decideDecline,
+  decideExpire,
   type CloseDecision,
   type NewProposal,
 } from "./proposal.rules";
@@ -78,6 +79,30 @@ export function declineProposal(proposalId: string, actorId: string): Promise<Pr
 // quem fez cancela; na compra, o valor retido volta para ele
 export function cancelProposal(proposalId: string, actorId: string): Promise<Proposal> {
   return closeProposal(proposalId, (proposal) => decideCancel(proposal, actorId));
+}
+
+// job: vence as propostas PENDING com prazo passado (RN-T11) e devolve o saldo retido (RN-T16).
+// Uma transação por proposta: se uma falhar, as outras seguem. Devolve quantas expirou.
+export async function expireProposals(limit = 100): Promise<number> {
+  const now = clock.now();
+  const due = await proposals.findExpired(now, limit);
+  let expired = 0;
+
+  for (const proposal of due) {
+    const decision = decideExpire(proposal, now);
+    if (decision.type === "Keep") continue;
+
+    const closed = await runInTransaction(async () => {
+      // compare-and-set: se um aceite ou cancelamento chegou antes, esta proposta só é pulada
+      const done = await proposals.close(proposal, decision.status, now);
+      if (done && decision.releaseHoldId) await wallet.release(decision.releaseHoldId);
+      return done !== null;
+    });
+
+    if (closed) expired++;
+  }
+
+  return expired;
 }
 
 export function listProposals(
