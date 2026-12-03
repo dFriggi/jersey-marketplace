@@ -10,6 +10,7 @@ import {
   createPurchaseProposal,
   createTradeProposal,
 } from "../../../src/modules/trading/proposal.service";
+import { settle } from "../../../src/modules/wallet";
 import { HoldModel } from "../../../src/modules/wallet/hold.model";
 import { useTestDatabase } from "../../helpers/database";
 import { aSaleListing, aShirt, aWallet, balanceOf, newUserId } from "../../helpers/marketplace";
@@ -140,6 +141,17 @@ describe("aceitar proposta", () => {
       expect(String(deal!.payment!.payerId)).toBe(buyer);
       expect(String(deal!.payment!.payeeId)).toBe(seller);
       expect(deal!.shipments).toHaveLength(1);
+    });
+
+    it("quando o escrow da compra aceita é liberado, então quem recebe é a vendedora, não o comprador", async () => {
+      const { seller, shirtId } = await aShirtForSale();
+      const { buyer, proposal } = await aPurchaseOf(shirtId);
+      await acceptProposal(proposal.id, seller);
+
+      await settle(proposal.holdId!);
+
+      expect(await balanceOf(seller)).toEqual({ availableCents: 35000, heldCents: 0 });
+      expect(await balanceOf(buyer)).toEqual({ availableCents: 15000, heldCents: 0 });
     });
 
     it("10 compras pendentes da mesma camisa aceitas ao mesmo tempo: só 1 vira negócio e os outros 9 não perdem nada", async () => {
