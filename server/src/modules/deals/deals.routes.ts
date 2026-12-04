@@ -3,7 +3,7 @@ import { z } from "zod";
 import { currentUser, requireAuth } from "../../core/http/auth";
 import { validate } from "../../core/http/validate";
 import type { Deal } from "./deal.types";
-import { shipDeal } from "./deals.service";
+import { receiveDeal, shipDeal } from "./deals.service";
 
 const DealParamsSchema = z.object({ id: z.string() });
 
@@ -26,6 +26,15 @@ dealsRouter.patch("/deals/:id/ship", requireAuth, async (req, res) => {
   const { trackingCode } = validate(ShipBodySchema, req.body);
 
   const deal = await shipDeal({ dealId: id, userId: currentUser(req).id, trackingCode });
+
+  res.json(toView(deal));
+});
+
+// RN-09 quem recebe confirma a chegada da própria remessa. A última confirmação conclui o negócio
+dealsRouter.patch("/deals/:id/receive", requireAuth, async (req, res) => {
+  const { id } = validate(DealParamsSchema, req.params);
+
+  const deal = await receiveDeal({ dealId: id, userId: currentUser(req).id });
 
   res.json(toView(deal));
 });
