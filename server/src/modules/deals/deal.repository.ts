@@ -2,7 +2,7 @@ import { Types } from "mongoose";
 import { BaseRepository, type DatabaseDoc } from "../../core/repository/base.repository";
 import { DealModel, type DealDoc } from "./deal.model";
 import type { Deal, NewDeal } from "./deal.types";
-import type { ShipmentUpdate } from "./deals.rules";
+import type { ReceiptUpdate, ShipmentUpdate } from "./deals.rules";
 
 const objectId = (id: string) => new Types.ObjectId(id);
 
@@ -86,6 +86,28 @@ export class DealRepository extends BaseRepository<DealDoc, Deal> {
           [`${shipment}.trackingCode`]: update.trackingCode,
           [`${shipment}.shippedAt`]: update.shippedAt,
           ...(statusChange ? { status: statusChange.status } : {}),
+        },
+        ...(statusChange ? { $push: { history: statusChange } } : {}),
+        $inc: { version: 1 },
+      }
+    );
+  }
+
+  // SHIPPED -> RECEIVED decidido pela regra, null quando o negócio mudou desde a leitura
+  // na conclusão, o negócio sai dos ativos, liberando as camisas no índice parcial, e o pagamento fica liquidado
+  markReceived(dealId: string, expectedVersion: number, update: ReceiptUpdate): Promise<Deal | null> {
+    const shipment = `shipments.${update.index}`;
+    const { statusChange, completion } = update;
+
+    return this.compareAndSet(
+      { _id: objectId(dealId), version: expectedVersion },
+      {
+        $set: {
+          [`${shipment}.status`]: "RECEIVED",
+          [`${shipment}.receivedAt`]: update.receivedAt,
+          ...(statusChange ? { status: statusChange.status } : {}),
+          ...(completion ? { active: false } : {}),
+          ...(completion?.settleHoldId ? { "payment.status": "SETTLED" } : {}),
         },
         ...(statusChange ? { $push: { history: statusChange } } : {}),
         $inc: { version: 1 },
