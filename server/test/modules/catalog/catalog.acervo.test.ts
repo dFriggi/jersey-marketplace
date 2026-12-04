@@ -86,7 +86,9 @@ describe("rotas de consulta da camisa e do acervo", () => {
 
       expect(body.ownerId).toBe(buyer);
       expect(body.ownerHistory.map((entry: { via: string }) => entry.via)).toEqual(["REGISTERED", "PURCHASE"]);
-      expect(body.listings).toMatchObject([{ status: "CLOSED", outcome: "SOLD", priceCents: 35000 }]);
+      expect(body.listings).toMatchObject([
+        { status: "CLOSED", outcome: "SOLD", priceCents: 35000, closedAt: expect.any(String) },
+      ]);
     });
 
     it.each([new Types.ObjectId().toHexString(), "abc"])("responde 404 para a camisa inexistente %s", async (id) => {
