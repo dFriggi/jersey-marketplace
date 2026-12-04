@@ -2,7 +2,15 @@ import { Router } from "express";
 import { z } from "zod";
 import { currentUser, requireAuth } from "../../core/http/auth";
 import { validate } from "../../core/http/validate";
-import { createListing, listShowcase, registerShirt, withdrawListing } from "./catalog.service";
+import {
+  createListing,
+  getShirtPage,
+  listShowcase,
+  listUserShirts,
+  registerShirt,
+  setOpenToTrade,
+  withdrawListing,
+} from "./catalog.service";
 import { SHIRT_EDITIONS, SHIRT_KINDS } from "./shirt.model";
 
 // filtro vazio (?team= ou só espaços) conta como "sem filtro"
@@ -46,6 +54,10 @@ const IdParamSchema = z.object({
   id: z.string().min(1),
 });
 
+const OpenToTradeSchema = z.object({
+  openToTrade: z.boolean(),
+});
+
 export const catalogRouter = Router();
 
 // vitrine pública: não precisa de login
@@ -71,4 +83,25 @@ catalogRouter.patch("/listings/:id/withdraw", requireAuth, async (req, res) => {
   const { id } = validate(IdParamSchema, req.params);
 
   res.json(await withdrawListing(currentUser(req).id, id));
+});
+
+// página da camisa, pública: a camisa, a procedência de donos e os anúncios que ela já teve
+catalogRouter.get("/shirts/:id", async (req, res) => {
+  const { id } = validate(IdParamSchema, req.params);
+
+  res.json(await getShirtPage(id));
+});
+
+catalogRouter.patch("/shirts/:id/open-to-trade", requireAuth, async (req, res) => {
+  const { id } = validate(IdParamSchema, req.params);
+  const { openToTrade } = validate(OpenToTradeSchema, req.body);
+
+  res.json(await setOpenToTrade(currentUser(req).id, id, openToTrade));
+});
+
+// acervo público de um usuário; o front usa o id de quem está logado para "meu acervo"
+catalogRouter.get("/users/:id/shirts", async (req, res) => {
+  const { id } = validate(IdParamSchema, req.params);
+
+  res.json(await listUserShirts(id));
 });

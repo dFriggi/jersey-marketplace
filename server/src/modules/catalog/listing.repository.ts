@@ -18,8 +18,17 @@ export class ListingRepository extends BaseRepository<ListingDoc, Listing> {
       status: doc.status,
       open: doc.open,
       snapshot: { condition: doc.snapshot.condition, photos: doc.snapshot.photos },
+      outcome: doc.outcome,
       createdAt: doc.createdAt,
+      closedAt: doc.closedAt,
     };
+  }
+
+  // todos os anúncios que a camisa já teve, mais novos primeiro (a procedência de preços)
+  async listByShirt(shirtId: string): Promise<Listing[]> {
+    if (!Types.ObjectId.isValid(shirtId)) return [];
+
+    return this.list({ shirtId: new Types.ObjectId(shirtId) }, { sort: { createdAt: -1, _id: -1 } });
   }
 
   // grava o anúncio novo; ele nasce ACTIVE e aberto (padrões da model)

@@ -74,3 +74,10 @@ export function decideWithdraw(listing: Pick<Listing, "id" | "sellerId" | "statu
 
   if (listing.status !== "ACTIVE") throw invalidTransition("listing", listing.status, "WITHDRAWN");
 }
+
+// RN-C08: só o dono abre ou fecha a camisa para troca
+export function decideOpenToTrade(shirt: Pick<ShirtSummary, "id" | "ownerId">, actorId: string): void {
+  if (shirt.ownerId !== actorId) {
+    throw new DomainError("forbidden", "not_shirt_owner", "Só o dono pode mudar esta camisa", { shirtId: shirt.id });
+  }
+}

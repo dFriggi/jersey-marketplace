@@ -56,6 +56,21 @@ export class ShirtRepository extends BaseRepository<ShirtDoc, ShirtSummary> {
     };
   }
 
+  // o acervo de um usuário, mais novas primeiro
+  async listByOwner(ownerId: string): Promise<ShirtSummary[]> {
+    if (!Types.ObjectId.isValid(ownerId)) return [];
+
+    return this.list({ ownerId: new Types.ObjectId(ownerId) }, { sort: { createdAt: -1, _id: -1 } });
+  }
+
+  // abre ou fecha a camisa para troca, só se ela ainda for de quem pediu; null quando não é mais
+  setOpenToTradeIfOwner(shirtId: string, ownerId: string, openToTrade: boolean): Promise<ShirtSummary | null> {
+    return this.compareAndSet(
+      { _id: new Types.ObjectId(shirtId), ownerId: new Types.ObjectId(ownerId) },
+      { $set: { openToTrade }, $inc: { version: 1 } }
+    );
+  }
+
   // FREE -> RESERVED só se a camisa ainda estiver livre e com o dono esperado; null quando não está
   async reserveIfFree(shirtId: string, ownerId: string): Promise<ShirtSummary | null> {
     if (!Types.ObjectId.isValid(shirtId) || !Types.ObjectId.isValid(ownerId)) return null;
