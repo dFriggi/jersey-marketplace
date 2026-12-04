@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideListing, decideTransfer, decideWithdraw, newShirt } from "./catalog.rules";
+import { decideListing, decideOpenToTrade, decideTransfer, decideWithdraw, newShirt } from "./catalog.rules";
 import type { ShirtDetails } from "./catalog.types";
 
 const NOW = new Date("2026-11-20T15:00:00Z");
@@ -118,6 +118,18 @@ describe("regras do catalog", () => {
     it.each(["RESERVED", "CLOSED", "WITHDRAWN"] as const)("recusa retirar anúncio %s", (status) => {
       expect(() => decideWithdraw({ ...listing, status }, OWNER)).toThrow(
         expect.objectContaining({ code: "invalid_transition" })
+      );
+    });
+  });
+
+  describe("RN-C08: abrir ou fechar para troca", () => {
+    it("o dono pode", () => {
+      expect(() => decideOpenToTrade(shirt(), OWNER)).not.toThrow();
+    });
+
+    it("outra pessoa recebe not_shirt_owner", () => {
+      expect(() => decideOpenToTrade(shirt(), STRANGER)).toThrow(
+        expect.objectContaining({ kind: "forbidden", code: "not_shirt_owner" })
       );
     });
   });

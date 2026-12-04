@@ -1,4 +1,4 @@
-import type { ListingStatus, ListingType } from "./listing.model";
+import type { ListingOutcome, ListingStatus, ListingType } from "./listing.model";
 import type { OwnershipVia, ShirtEdition, ShirtKind, ShirtState } from "./shirt.model";
 
 // a camisa como os outros módulos enxergam (contrato do plano de ação)
@@ -25,7 +25,9 @@ export interface Listing {
   open: boolean;
   // como a camisa estava quando foi anunciada
   snapshot: { condition: string; photos: string[] };
+  outcome?: ListingOutcome;
   createdAt: Date;
+  closedAt?: Date;
 }
 
 // o que a compra direta precisa saber do anúncio de venda
@@ -96,4 +98,16 @@ export interface ListingDraft {
   type: "SALE";
   priceCents: number;
   snapshot: { condition: string; photos: string[]; description?: string };
+}
+
+// a página da camisa: a camisa completa e a procedência (donos e anúncios, com os preços praticados)
+export interface ShirtPage extends ShirtDetails {
+  listings: {
+    id: string;
+    priceCents?: number;
+    status: ListingStatus;
+    outcome?: ListingOutcome;
+    createdAt: Date;
+    closedAt?: Date;
+  }[];
 }
