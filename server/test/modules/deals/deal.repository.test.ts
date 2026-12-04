@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DealModel } from "../../../src/modules/deals/deal.model";
 import { DealRepository } from "../../../src/modules/deals/deal.repository";
 import type { DealHistoryEntry, NewDeal } from "../../../src/modules/deals/deal.types";
-import type { ShipmentUpdate } from "../../../src/modules/deals/deals.rules";
+import type { ReceiptUpdate, ShipmentUpdate } from "../../../src/modules/deals/deals.rules";
 import { useTestDatabase } from "../../helpers/database";
 
 const repository = new DealRepository();
@@ -14,6 +14,7 @@ const seller = newId();
 const SHIP_BY = new Date("2026-12-01T12:00:00Z");
 const OPENED_AT = new Date("2026-11-26T12:00:00Z");
 const SHIPPED_AT = new Date("2026-11-27T12:00:00Z");
+const RECEIVED_AT = new Date("2026-11-30T12:00:00Z");
 
 const shirtItem = (shirtId: string) => ({ shirtId, team: "São Paulo", season: "2005", size: "M", condition: "Nova" });
 
@@ -166,6 +167,124 @@ describe("DealRepository", () => {
       const stored = await repository.findById(deal.id);
       expect(stored?.shipments.filter((shipment) => shipment.status === "SHIPPED")).toHaveLength(1);
       expect(stored?.version).toBe(1);
+    });
+  });
+
+  describe("markReceived", () => {
+    const completed: DealHistoryEntry = { status: "COMPLETED", at: RECEIVED_AT };
+    const shippedUpdate = (index: number): ShipmentUpdate => ({
+      index,
+      trackingCode: `BR${index}`,
+      shippedAt: SHIPPED_AT,
+    });
+
+    const received = (index: number, completion?: ReceiptUpdate["completion"]): ReceiptUpdate => ({
+      index,
+      receivedAt: RECEIVED_AT,
+      ...(completion ? { statusChange: completed, completion } : {}),
+    });
+
+    async function aShippedPurchase() {
+      const deal = await repository.create(aPurchase());
+      return (await repository.markShipped(deal.id, 0, {
+        ...shippedUpdate(0),
+        statusChange: { status: "IN_TRANSIT", at: SHIPPED_AT },
+      }))!;
+    }
+
+    async function aShippedTrade() {
+      const sellerShirt = newId();
+      const buyerShirt = newId();
+      const deal = await repository.create(
+        aPurchase({
+          shirtIds: [sellerShirt, buyerShirt],
+          shipments: [
+            { fromUserId: seller, toUserId: buyer, items: [shirtItem(sellerShirt)] },
+            { fromUserId: buyer, toUserId: seller, items: [shirtItem(buyerShirt)] },
+          ],
+          payment: undefined,
+        })
+      );
+      await repository.markShipped(deal.id, 0, shippedUpdate(0));
+      return (await repository.markShipped(deal.id, 1, {
+        ...shippedUpdate(1),
+        statusChange: { status: "IN_TRANSIT", at: SHIPPED_AT },
+      }))!;
+    }
+
+    it("na venda, a remessa chega, o negócio conclui, sai dos ativos e o pagamento fica liquidado", async () => {
+      const deal = await aShippedPurchase();
+
+      const updated = await repository.markReceived(
+        deal.id,
+        deal.version,
+        received(0, { settleHoldId: deal.payment!.holdId, transfers: [] })
+      );
+
+      expect(updated).toEqual({
+        ...deal,
+        shipments: [{ ...deal.shipments[0], status: "RECEIVED", receivedAt: RECEIVED_AT }],
+        status: "COMPLETED",
+        active: false,
+        payment: { ...deal.payment, status: "SETTLED" },
+        history: [...deal.history, completed],
+        version: 2,
+      });
+    });
+
+    it("a primeira remessa chega e só ela muda", async () => {
+      const deal = await aShippedTrade();
+
+      const updated = await repository.markReceived(deal.id, deal.version, received(0));
+
+      expect(updated?.shipments.map((shipment) => shipment.status)).toEqual(["RECEIVED", "SHIPPED"]);
+      expect(updated).toMatchObject({ status: "IN_TRANSIT", active: true, history: deal.history, version: 3 });
+    });
+
+    it("na conclusão da troca, sai dos ativos, mas sem pagamento não há o que liquidar", async () => {
+      const deal = await aShippedTrade();
+      const first = await repository.markReceived(deal.id, deal.version, received(0));
+
+      const updated = await repository.markReceived(deal.id, first!.version, received(1, { transfers: [] }));
+
+      expect(updated).toMatchObject({ status: "COMPLETED", active: false, history: [...deal.history, completed] });
+      expect(updated?.payment).toBeUndefined();
+      expect((await DealModel.findById(deal.id).lean())?.payment).toBeUndefined();
+    });
+
+    it("concluir libera as camisas", async () => {
+      const deal = await aShippedPurchase();
+      await repository.markReceived(deal.id, deal.version, received(0, { settleHoldId: "x", transfers: [] }));
+
+      await expect(
+        repository.create(aPurchase({ shirtIds: deal.shirtIds, origin: { type: "PROPOSAL", refId: newId() } }))
+      ).resolves.toMatchObject({ status: "AWAITING_SHIPMENT" });
+    });
+
+    it("com a versão desatualizada, devolve null e não grava nada", async () => {
+      const deal = await aShippedPurchase();
+
+      expect(await repository.markReceived(deal.id, deal.version - 1, received(0, { transfers: [] }))).toBeNull();
+
+      expect(await repository.findById(deal.id)).toEqual(deal);
+    });
+
+    it("negócio inexistente devolve null", async () => {
+      expect(await repository.markReceived(newId(), 0, received(0))).toBeNull();
+    });
+
+    it("as duas partes confirmando ao mesmo tempo, com a mesma versão", async () => {
+      const deal = await aShippedTrade();
+
+      const results = await Promise.allSettled([
+        repository.markReceived(deal.id, deal.version, received(0)),
+        repository.markReceived(deal.id, deal.version, received(1)),
+      ]);
+
+      const written = results.filter((result) => result.status === "fulfilled" && result.value !== null);
+      expect(written).toHaveLength(1);
+      const stored = await repository.findById(deal.id);
+      expect(stored?.shipments.filter((shipment) => shipment.status === "RECEIVED")).toHaveLength(1);
     });
   });
 });

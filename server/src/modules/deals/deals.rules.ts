@@ -97,7 +97,7 @@ export function statusFromShipments(shipments: readonly Pick<Shipment, "status">
   return "AWAITING_SHIPMENT";
 }
 
-export type DealFacts = Pick<Deal, "status" | "partyIds" | "shipments" | "shipBy">;
+export type DealFacts = Pick<Deal, "status" | "partyIds" | "shipments" | "shipBy" | "payment">;
 
 // o que muda no negócio quando uma remessa sai
 export interface ShipmentUpdate {
@@ -143,4 +143,59 @@ export function planShipment(deal: DealFacts, userId: string, trackingCode: stri
     shippedAt: now,
     ...(status !== deal.status ? { statusChange: { status, at: now } } : {}),
   };
+}
+
+export type TransferVia = "PURCHASE" | "TRADE";
+
+// liquida o pagamento, se tem, e passa cada camisa para quem a recebeu
+export interface DealCompletion {
+  settleHoldId?: string;
+  transfers: { shirtId: string; toUserId: string; via: TransferVia }[];
+}
+
+export interface ReceiptUpdate {
+  index: number; // posição da remessa em deal.shipments
+  receivedAt: Date;
+  statusChange?: DealHistoryEntry;
+  completion?: DealCompletion;
+}
+
+// RN-09. Quem recebe confirma a chegada da própria remessa. Quando tudo chega, o negócio é concluído
+export function planReceipt(deal: DealFacts, userId: string, now: Date): ReceiptUpdate {
+  if (!deal.partyIds.includes(userId)) {
+    throw new DomainError("forbidden", "not_deal_party", "Você não participa deste negócio");
+  }
+
+  if (CLOSED_STATUSES.includes(deal.status)) {
+    throw new DomainError("conflict", "deal_closed", "O negócio já foi concluído ou cancelado");
+  }
+
+  const shipment = deal.shipments.find((candidate) => candidate.toUserId === userId);
+  if (!shipment) {
+    throw new DomainError("business_rule", "nothing_to_receive", "Você não tem camisas para receber neste negócio");
+  }
+  const index = deal.shipments.indexOf(shipment);
+
+  if (shipment.status !== "SHIPPED") throw invalidTransition("shipment", shipment.status, "RECEIVED");
+
+  // receber não leva a IN_TRANSIT, o status só muda quando a última remessa chega
+  const shipments = deal.shipments.map((other, i) => (i === index ? { status: "RECEIVED" as const } : other));
+  if (statusFromShipments(shipments) !== "COMPLETED") return { index, receivedAt: now };
+
+  return {
+    index,
+    receivedAt: now,
+    statusChange: { status: "COMPLETED", at: now },
+    completion: completionOf(deal),
+  };
+}
+
+// RN-10. Ao concluir, cada camisa vai para quem a recebeu e o pagamento sai do escrow para quem vendeu
+function completionOf(deal: DealFacts): DealCompletion {
+  const via: TransferVia = deal.shipments.length > 1 ? "TRADE" : "PURCHASE";
+  const transfers = deal.shipments.flatMap((shipment) =>
+    shipment.items.map((item) => ({ shirtId: item.shirtId, toUserId: shipment.toUserId, via }))
+  );
+
+  return deal.payment ? { settleHoldId: deal.payment.holdId, transfers } : { transfers };
 }

@@ -1,12 +1,17 @@
 import { clock } from "../../core/clock";
 import { runInTransaction } from "../../core/database/transaction";
 import { DomainError } from "../../core/errors";
-import { getShirts } from "../catalog";
+import { publish } from "../../core/events/publisher";
+import { getShirts, transferShirt } from "../catalog";
+import { settle } from "../wallet";
 import { DealRepository } from "./deal.repository";
 import type { Deal } from "./deal.types";
-import { planDeal, planShipment, type OpenDealInput } from "./deals.rules";
+import { planDeal, planReceipt, planShipment, type DealCompletion, type OpenDealInput } from "./deals.rules";
 
 const deals = new DealRepository();
+
+const dealChanged = () =>
+  new DomainError("conflict", "deal_changed", "O negócio mudou enquanto você mexia nele. Tente de novo");
 
 // abre o negócio ao aceitar uma proposta
 export async function openDeal(input: OpenDealInput): Promise<{ dealId: string }> {
@@ -26,10 +31,38 @@ export async function shipDeal(input: { dealId: string; userId: string; tracking
 
     // se a outra parte mexeu no negócio depois da leitura, a decisão ficou antiga
     const shipped = await deals.markShipped(deal.id, deal.version, update);
-    if (!shipped) {
-      throw new DomainError("conflict", "deal_changed", "O negócio mudou enquanto você enviava. Tente de novo");
-    }
+    if (!shipped) throw dealChanged();
 
     return shipped;
   });
+}
+
+// RN-09 quem recebe confirma a chegada da própria remessa; quando tudo chega, o negócio é concluído
+// na mesma transação: ou o recebimento, o dinheiro, as camisas e o evento acontecem juntos, ou nada acontece
+export async function receiveDeal(input: { dealId: string; userId: string }): Promise<Deal> {
+  return runInTransaction(async () => {
+    const deal = await deals.findByIdOrFail(input.dealId);
+    const update = planReceipt(deal, input.userId, clock.now());
+
+    const received = await deals.markReceived(deal.id, deal.version, update);
+    if (!received) throw dealChanged();
+
+    if (update.completion) await complete(received, update.completion);
+
+    return received;
+  });
+}
+
+// RN-10 executa a conclusão decidida pela regra
+async function complete(deal: Deal, completion: DealCompletion): Promise<void> {
+  // o escrow vai para quem vendeu
+  if (completion.settleHoldId) await settle(completion.settleHoldId);
+
+  // cada camisa passa para quem a recebeu, com a entrada nova na procedência
+  for (const transfer of completion.transfers) {
+    await transferShirt({ ...transfer, dealId: deal.id });
+  }
+
+  // a reputação das duas partes sobe pelo handler do users, fora desta transação
+  await publish([{ type: "DEAL_COMPLETED", payload: { dealId: deal.id, partyIds: deal.partyIds } }]);
 }
