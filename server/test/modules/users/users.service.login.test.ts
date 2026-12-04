@@ -4,8 +4,9 @@ import { DomainError } from "../../../src/core/errors";
 import { UserModel } from "../../../src/modules/users/user.model";
 import { getProfile, login, register } from "../../../src/modules/users/users.service";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 
-const ana = { name: "Ana", email: "ana@email.com", password: "senha-forte-123" };
+const ana = { name: "Ana", email: "ana@email.com", password: "senha-forte-123", address: anAddress };
 
 const failureOf = (promise: Promise<unknown>) => promise.then(() => null).catch((error: unknown) => error);
 

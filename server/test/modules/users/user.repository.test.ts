@@ -3,11 +3,12 @@ import { DomainError } from "../../../src/core/errors";
 import { UserModel } from "../../../src/modules/users/user.model";
 import { UserRepository } from "../../../src/modules/users/user.repository";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 
 const repository = new UserRepository();
 
 function aUser(overrides: Partial<{ name: string; email: string; passwordHash: string }> = {}) {
-  return { name: "Ana", email: "ana@email.com", passwordHash: "hash-da-senha", ...overrides };
+  return { name: "Ana", email: "ana@email.com", passwordHash: "hash-da-senha", address: anAddress, ...overrides };
 }
 
 describe("UserRepository", () => {
@@ -22,6 +23,7 @@ describe("UserRepository", () => {
       email: "ana@email.com",
       roles: ["USER"],
       reputationScore: 100,
+      address: anAddress,
       createdAt: expect.any(Date),
     });
     expect(user).not.toHaveProperty("passwordHash");

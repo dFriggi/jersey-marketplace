@@ -7,10 +7,11 @@ import { ListingModel } from "../../../src/modules/catalog/listing.model";
 import { ShirtModel } from "../../../src/modules/catalog/shirt.model";
 import "../../../src/modules/users/user.model";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 
 const app = createApp();
-const ana = { name: "Ana", email: "ana@email.com", password: "senha-forte-123" };
-const bia = { name: "Bia", email: "bia@email.com", password: "senha-forte-456" };
+const ana = { name: "Ana", email: "ana@email.com", password: "senha-forte-123", address: anAddress };
+const bia = { name: "Bia", email: "bia@email.com", password: "senha-forte-456", address: anAddress };
 
 const saoPaulo2005 = {
   team: "São Paulo",
