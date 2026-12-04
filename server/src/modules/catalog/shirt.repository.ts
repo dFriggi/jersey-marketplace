@@ -1,5 +1,5 @@
 import { Types } from "mongoose";
-import { BaseRepository, type DatabaseDoc } from "../../core/repository/base.repository";
+import { BaseRepository, type DatabaseDoc, type Page, type PageRequest } from "../../core/repository/base.repository";
 import type { OwnerEntry } from "./catalog.rules";
 import type { ShirtDetails, ShirtDraft, ShirtSummary } from "./catalog.types";
 import { ShirtModel, type ShirtDoc } from "./shirt.model";
@@ -61,6 +61,21 @@ export class ShirtRepository extends BaseRepository<ShirtDoc, ShirtSummary> {
     if (!Types.ObjectId.isValid(ownerId)) return [];
 
     return this.list({ ownerId: new Types.ObjectId(ownerId) }, { sort: { createdAt: -1, _id: -1 } });
+  }
+
+  // vitrine de troca, camisas livres que o dono abriu para troca
+  paginateOpenToTrade(
+    criteria: { team?: string; size?: string },
+    request: Omit<PageRequest, "sort">
+  ): Promise<Page<ShirtSummary>> {
+    const filter = {
+      openToTrade: true,
+      state: "FREE" as const,
+      ...(criteria.team ? { team: exactIgnoringCase(criteria.team) } : {}),
+      ...(criteria.size ? { size: exactIgnoringCase(criteria.size) } : {}),
+    };
+
+    return this.paginate(filter, { ...request, sort: { createdAt: -1, _id: -1 } });
   }
 
   // abre ou fecha a camisa para troca, só se ela ainda for de quem pediu; null quando não é mais

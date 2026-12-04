@@ -6,6 +6,7 @@ import {
   createListing,
   getShirtPage,
   listShowcase,
+  listTradeShowcase,
   listUserShirts,
   registerShirt,
   setOpenToTrade,
@@ -83,6 +84,13 @@ catalogRouter.patch("/listings/:id/withdraw", requireAuth, async (req, res) => {
   const { id } = validate(IdParamSchema, req.params);
 
   res.json(await withdrawListing(currentUser(req).id, id));
+});
+
+// vitrine de troca, publica, as camisas livres que o dono abriu para troca
+catalogRouter.get("/shirts", async (req, res) => {
+  const query = validate(ShowcaseQuerySchema, req.query);
+
+  res.json(await listTradeShowcase(query));
 });
 
 // página da camisa, pública: a camisa, a procedência de donos e os anúncios que ela já teve

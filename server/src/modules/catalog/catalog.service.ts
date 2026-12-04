@@ -225,3 +225,8 @@ export async function setOpenToTrade(actorId: string, shirtId: string, openToTra
     return findShirtOrFail(shirt.id);
   });
 }
+
+// vitrine de troca ,publica, as camisas livres que o dono abriu para troca, com os filtros
+export async function listTradeShowcase(query: ShowcaseQuery): Promise<Page<ShirtSummary>> {
+  return shirts.paginateOpenToTrade(query, { page: query.page, size: query.pageSize });
+}
