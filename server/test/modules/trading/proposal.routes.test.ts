@@ -21,6 +21,7 @@ describe("rotas de proposta", () => {
   it.each([
     ["post", "/proposals"],
     ["get", "/proposals"],
+    ["patch", "/proposals/6650a1b2c3d4e5f6a7b8c9d0/accept"],
     ["patch", "/proposals/6650a1b2c3d4e5f6a7b8c9d0/decline"],
     ["patch", "/proposals/6650a1b2c3d4e5f6a7b8c9d0/cancel"],
   ] as const)("%s %s sem login responde 401", async (method, path) => {
@@ -148,6 +149,55 @@ describe("rotas de proposta", () => {
       const ana = await loggedIn("Ana");
 
       await ana.agent.get(`/proposals${query}`).expect(400);
+    });
+  });
+
+  describe("PATCH /proposals/:id/accept", () => {
+    it("troca: a Bia aceita, responde 200 ACCEPTED com o dealId", async () => {
+      const ana = await loggedIn("Ana");
+      const bia = await loggedIn("Bia");
+      const mine = await aShirt(ana.userId);
+      const hers = await aShirt(bia.userId);
+      const { body: created } = await ana.agent
+        .post("/proposals")
+        .send({ type: "TRADE", offeredShirtIds: [mine], requestedShirtIds: [hers] })
+        .expect(201);
+
+      const { body } = await bia.agent.patch(`/proposals/${created.id}/accept`).expect(200);
+
+      expect(body).toMatchObject({ id: created.id, status: "ACCEPTED", dealId: expect.any(String) });
+      expect(body).not.toHaveProperty("version");
+    });
+
+    it("compra: a vendedora aceita e o valor do comprador sai do retido (vai para o escrow)", async () => {
+      const ana = await loggedIn("Ana");
+      const bia = await loggedIn("Bia");
+      const shirtId = await aShirt(bia.userId);
+      await aSaleListing(shirtId, bia.userId, 35000);
+      await aWallet(ana.userId, 50000);
+      const { body: created } = await ana.agent
+        .post("/proposals")
+        .send({ type: "PURCHASE", shirtId, amountCents: 35000 })
+        .expect(201);
+
+      await bia.agent.patch(`/proposals/${created.id}/accept`).expect(200);
+
+      expect(await balanceOf(ana.userId)).toEqual({ availableCents: 15000, heldCents: 0 });
+    });
+
+    it("quem fez a proposta aceitando responde 403 not_recipient", async () => {
+      const ana = await loggedIn("Ana");
+      const bia = await loggedIn("Bia");
+      const mine = await aShirt(ana.userId);
+      const hers = await aShirt(bia.userId);
+      const { body: created } = await ana.agent
+        .post("/proposals")
+        .send({ type: "TRADE", offeredShirtIds: [mine], requestedShirtIds: [hers] })
+        .expect(201);
+
+      const { body } = await ana.agent.patch(`/proposals/${created.id}/accept`).expect(403);
+
+      expect(body.error.code).toBe("not_recipient");
     });
   });
 

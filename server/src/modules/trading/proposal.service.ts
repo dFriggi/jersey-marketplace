@@ -3,10 +3,12 @@ import { runInTransaction } from "../../core/database/transaction";
 import { DomainError, invalidTransition } from "../../core/errors";
 import type { Page } from "../../core/repository/base.repository";
 import * as catalog from "../catalog";
+import * as deals from "../deals";
 import * as wallet from "../wallet";
 import { proposalError } from "./proposal.errors";
 import { ProposalRepository } from "./proposal.repository";
 import {
+  decideAccept,
   decideCancel,
   decideCreatePurchase,
   decideCreateTrade,
@@ -70,6 +72,14 @@ export async function createPurchaseProposal(input: {
   });
 }
 
+// quem recebeu aceita: reserva as camisas, abre o negócio e, na compra, leva o valor para o escrow
+export function acceptProposal(proposalId: string, actorId: string): Promise<Proposal> {
+  return runInTransaction(async () => {
+    const proposal = await proposals.findByIdOrFail(proposalId);
+    return acceptLoaded(proposal, actorId);
+  });
+}
+
 // quem recebeu recusa; na compra, o valor retido volta para o comprador
 export function declineProposal(proposalId: string, actorId: string): Promise<Proposal> {
   return closeProposal(proposalId, (proposal) => decideDecline(proposal, actorId));
@@ -97,6 +107,29 @@ async function insertProposal(proposal: NewProposal): Promise<Proposal> {
     }
     throw error;
   }
+}
+
+// executa a decisão de aceite; precisa rodar dentro de uma transação
+async function acceptLoaded(proposal: Proposal, actorId: string): Promise<Proposal> {
+  const decision = decideAccept(proposal, actorId, clock.now());
+
+  // compare-and-set em cada camisa: se outra pessoa reservou antes, lança shirt_unavailable e nada fica
+  await catalog.reserveShirts(decision.reservations);
+
+  const { dealId } = await deals.openDeal({
+    origin: { type: "PROPOSAL", refId: proposal.id },
+    transfers: decision.transfers,
+    payment: decision.payment,
+  });
+
+  if (decision.payment) {
+    await wallet.moveToEscrow({ holdId: decision.payment.holdId, dealId, beneficiaryId: decision.payment.payeeId });
+  }
+
+  const accepted = await proposals.accept(proposal, dealId, clock.now());
+  if (!accepted) throw proposalError("proposal_not_pending", { proposalId: proposal.id });
+
+  return accepted;
 }
 
 // fecha a proposta e devolve o saldo retido, na mesma transação

@@ -6,6 +6,7 @@ import {
   cancelProposal,
   createPurchaseProposal,
   createTradeProposal,
+  acceptProposal,
   declineProposal,
   listProposals,
 } from "./proposal.service";
@@ -57,6 +58,12 @@ proposalsRouter.get("/proposals", requireAuth, async (req, res) => {
   const page = await listProposals(currentUser(req).id, query);
 
   res.json({ ...page, docs: page.docs.map(toView) });
+});
+
+proposalsRouter.patch("/proposals/:id/accept", requireAuth, async (req, res) => {
+  const { id } = validate(IdParamSchema, req.params);
+
+  res.json(toView(await acceptProposal(id, currentUser(req).id)));
 });
 
 proposalsRouter.patch("/proposals/:id/decline", requireAuth, async (req, res) => {
