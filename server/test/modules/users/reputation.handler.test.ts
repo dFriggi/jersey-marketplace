@@ -6,10 +6,12 @@ import { publish } from "../../../src/core/events/publisher";
 import { UserRepository } from "../../../src/modules/users/user.repository";
 import { applyReputation, registerUsersHandlers } from "../../../src/modules/users/users.handlers";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 
 const users = new UserRepository();
 
-const aUser = (name: string) => users.create({ name, email: `${name.toLowerCase()}@email.com`, passwordHash: "hash" });
+const aUser = (name: string) =>
+  users.create({ name, email: `${name.toLowerCase()}@email.com`, passwordHash: "hash", address: anAddress });
 const scoreOf = async (id: string) => (await users.findById(id))?.reputationScore;
 
 // o deals ainda não existe, o teste publica o evento como o deals vai publicar

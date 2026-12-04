@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import { UserModel } from "../../../src/modules/users/user.model";
 import { register } from "../../../src/modules/users/users.service";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 
-const input = { name: "Ana", email: "ana@email.com", password: "senha-forte-123" };
+const input = { name: "Ana", email: "ana@email.com", password: "senha-forte-123", address: anAddress };
 
 describe("users.service: register", () => {
   useTestDatabase();

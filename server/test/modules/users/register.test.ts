@@ -4,9 +4,10 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../../../src/app";
 import { UserModel } from "../../../src/modules/users/user.model";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 
 const app = createApp();
-const valid = { name: "Ana", email: "ana@email.com", password: "senha-forte-123" };
+const valid = { name: "Ana", email: "ana@email.com", password: "senha-forte-123", address: anAddress };
 
 const postRegister = (body: unknown) =>
   request(app)
@@ -26,6 +27,7 @@ describe("POST /auth/register", () => {
       email: "ana@email.com",
       roles: ["USER"],
       reputationScore: 100,
+      address: anAddress,
       createdAt: expect.any(String),
     });
   });
@@ -45,7 +47,12 @@ describe("POST /auth/register", () => {
   });
 
   it("ignora campos extras. Não é possível se cadastrar como mediador nem escolher o próprio hash", async () => {
-    const { body } = await postRegister({ ...valid, roles: ["MEDIATOR"], passwordHash: "hash-escolhido" });
+    const { body } = await postRegister({
+      ...valid,
+      roles: ["MEDIATOR"],
+      passwordHash: "hash-escolhido",
+      address: anAddress,
+    });
 
     const stored = await UserModel.findById(body.id).lean();
 
@@ -82,12 +89,53 @@ describe("POST /auth/register", () => {
     expect(await UserModel.countDocuments()).toBe(0);
   });
 
-  it("corpo vazio aponta os três campos", async () => {
+  it("corpo vazio aponta os quatro campos", async () => {
     const response = await postRegister({});
 
     const paths = response.body.error.details.issues.map((issue: { path: string }) => issue.path);
     expect(response.status).toBe(400);
-    expect(paths).toEqual(["name", "email", "password"]);
+    expect(paths).toEqual(["name", "email", "password", "address"]);
+  });
+
+  describe("endereço de entrega (RN-02)", () => {
+    it("aceita o CEP com hífen e a UF em minúsculas, e grava os dois normalizados", async () => {
+      const { body } = await postRegister({
+        ...valid,
+        address: { ...anAddress, zipCode: " 01310-100 ", state: "sp", street: "  Avenida Paulista  " },
+      });
+
+      expect(body.address).toEqual(anAddress);
+    });
+
+    it("guarda o complemento quando ele vem preenchido", async () => {
+      const { body } = await postRegister({ ...valid, address: { ...anAddress, complement: "Apto 12" } });
+
+      expect(body.address.complement).toBe("Apto 12");
+    });
+
+    it("complemento vazio conta como sem complemento, nem chega ao banco", async () => {
+      const { body } = await postRegister({ ...valid, address: { ...anAddress, complement: "   " } });
+
+      expect(body.address).not.toHaveProperty("complement");
+      const stored = await UserModel.findById(body.id).lean();
+      expect(stored?.address).not.toHaveProperty("complement");
+    });
+
+    it.each([
+      ["sem endereço", undefined, "address"],
+      ["CEP com 7 dígitos", { ...anAddress, zipCode: "0131010" }, "address.zipCode"],
+      ["CEP com letras", { ...anAddress, zipCode: "0131010A" }, "address.zipCode"],
+      ["UF fora da lista", { ...anAddress, state: "XX" }, "address.state"],
+      ["sem rua", { ...anAddress, street: undefined }, "address.street"],
+      ["número só com espaços", { ...anAddress, number: "   " }, "address.number"],
+      ["sem bairro", { ...anAddress, district: undefined }, "address.district"],
+      ["cidade vazia", { ...anAddress, city: "" }, "address.city"],
+    ])("%s responde 400 apontando o campo", async (_case, address, path) => {
+      const response = await postRegister({ ...valid, address });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error.details.issues.map((issue: { path: string }) => issue.path)).toEqual([path]);
+    });
   });
 
   it("JSON quebrado responde 400 invalid_json", async () => {
