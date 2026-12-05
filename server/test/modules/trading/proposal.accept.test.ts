@@ -3,6 +3,7 @@ import { fixedClock, setClock } from "../../../src/core/clock";
 import { ListingModel } from "../../../src/modules/catalog/listing.model";
 import { ShirtModel } from "../../../src/modules/catalog/shirt.model";
 import { DealModel } from "../../../src/modules/deals/deal.model";
+import { ProposalModel } from "../../../src/modules/trading/proposal.model";
 import { PROPOSAL_TTL_MS } from "../../../src/modules/trading/proposal.rules";
 import {
   acceptProposal,
@@ -10,7 +11,7 @@ import {
   createPurchaseProposal,
   createTradeProposal,
 } from "../../../src/modules/trading/proposal.service";
-import { settle } from "../../../src/modules/wallet";
+import { release, settle } from "../../../src/modules/wallet";
 import { HoldModel } from "../../../src/modules/wallet/hold.model";
 import { useTestDatabase } from "../../helpers/database";
 import { aSaleListing, aShirt, aWallet, balanceOf, newUserId } from "../../helpers/marketplace";
@@ -19,6 +20,7 @@ import { aSaleListing, aShirt, aWallet, balanceOf, newUserId } from "../../helpe
 
 const stateOf = async (shirtId: string) => (await ShirtModel.findById(shirtId).lean())?.state;
 const holdStatusOf = async (holdId: string) => (await HoldModel.findById(holdId).lean())?.status;
+const proposalStatusOf = async (proposalId: string) => (await ProposalModel.findById(proposalId).lean())?.status;
 
 describe("aceitar proposta", () => {
   useTestDatabase();
@@ -101,7 +103,7 @@ describe("aceitar proposta", () => {
       expect(await DealModel.countDocuments()).toBe(1);
     });
 
-    it("se uma camisa já foi reservada por outro negócio, responde shirt_unavailable e nada fica pela metade", async () => {
+    it("RN-T19: se a camisa oferecida foi negociada em outra proposta aceita, esta já foi encerrada e não pode ser aceita", async () => {
       const { ana, bia, mine, hers, proposal } = await aTrade();
       // outra troca pela camisa da Ana, aceita antes
       const carla = newUserId();
@@ -113,9 +115,10 @@ describe("aceitar proposta", () => {
       });
       await acceptProposal(other.id, ana);
 
+      expect(await proposalStatusOf(proposal.id)).toBe("SUPERSEDED");
       await expect(acceptProposal(proposal.id, bia)).rejects.toMatchObject({
         kind: "conflict",
-        code: "shirt_unavailable",
+        code: "proposal_not_pending",
       });
       expect(await stateOf(hers)).toBe("FREE");
       expect(await DealModel.countDocuments()).toBe(1);
@@ -154,7 +157,7 @@ describe("aceitar proposta", () => {
       expect(await balanceOf(buyer)).toEqual({ availableCents: 15000, heldCents: 0 });
     });
 
-    it("10 compras pendentes da mesma camisa aceitas ao mesmo tempo: só 1 vira negócio e os outros 9 não perdem nada", async () => {
+    it("10 compras pendentes da mesma camisa aceitas ao mesmo tempo: só 1 vira negócio e os outros 9 recebem o dinheiro de volta", async () => {
       const { seller, shirtId } = await aShirtForSale();
       const purchases = [];
       for (let i = 0; i < 10; i++) purchases.push(await aPurchaseOf(shirtId));
@@ -165,16 +168,19 @@ describe("aceitar proposta", () => {
       const refused = results.filter((result) => result.status === "rejected");
       expect(won).toHaveLength(1);
       expect(refused).toHaveLength(9);
-      for (const result of refused) expect(result.reason).toMatchObject({ code: "shirt_unavailable" });
+      for (const result of refused) {
+        expect(["shirt_unavailable", "proposal_not_pending"]).toContain((result.reason as { code: string }).code);
+      }
 
       expect(await DealModel.countDocuments()).toBe(1);
       expect(await stateOf(shirtId)).toBe("RESERVED");
       expect(await balanceOf(won[0]!.buyer)).toEqual({ availableCents: 15000, heldCents: 0 });
 
-      // os outros continuam com a proposta PENDING e o valor só retido: podem cancelar e receber de volta
+      // RN-T19 as outras 9 foram encerradas no aceite do vencedor, com o valor retido devolvido
       for (const { buyer, proposal } of purchases.filter((purchase) => purchase !== won[0])) {
-        expect(await balanceOf(buyer)).toEqual({ availableCents: 15000, heldCents: 35000 });
-        expect(await holdStatusOf(proposal.holdId!)).toBe("ACTIVE");
+        expect(await proposalStatusOf(proposal.id)).toBe("SUPERSEDED");
+        expect(await balanceOf(buyer)).toEqual({ availableCents: 50000, heldCents: 0 });
+        expect(await holdStatusOf(proposal.holdId!)).toBe("RELEASED");
       }
     });
 
@@ -198,6 +204,78 @@ describe("aceitar proposta", () => {
         expect(await balanceOf(buyer)).toEqual({ availableCents: 50000, heldCents: 0 });
         expect(await stateOf(shirtId)).toBe("FREE");
       }
+    });
+  });
+
+  describe("RN-T19. O aceite encerra as propostas concorrentes", () => {
+    it("as outras compras da mesma camisa ficam SUPERSEDED e o dinheiro retido volta", async () => {
+      const { seller, shirtId } = await aShirtForSale();
+      const bia = await aPurchaseOf(shirtId);
+      const caio = await aPurchaseOf(shirtId);
+
+      await acceptProposal(bia.proposal.id, seller);
+
+      expect(await proposalStatusOf(caio.proposal.id)).toBe("SUPERSEDED");
+      expect(await balanceOf(caio.buyer)).toEqual({ availableCents: 50000, heldCents: 0 });
+      expect(await holdStatusOf(caio.proposal.holdId!)).toBe("RELEASED");
+      expect(await balanceOf(bia.buyer)).toEqual({ availableCents: 15000, heldCents: 0 });
+    });
+
+    it("uma troca que pedia a camisa vendida também fica SUPERSEDED", async () => {
+      const seller = newUserId();
+      const shirtId = await aShirt(seller);
+      await aSaleListing(shirtId, seller, 35000);
+      const caio = newUserId();
+      const trade = await createTradeProposal({
+        authorId: caio,
+        offeredShirtIds: [await aShirt(caio)],
+        requestedShirtIds: [shirtId],
+      });
+      const bia = await aPurchaseOf(shirtId);
+
+      await acceptProposal(bia.proposal.id, seller);
+
+      expect(await proposalStatusOf(trade.id)).toBe("SUPERSEDED");
+    });
+
+    it("propostas por outras camisas continuam pendentes", async () => {
+      const seller = newUserId();
+      const sold = await aShirtForSale(seller);
+      const other = await aShirtForSale(seller);
+      const bia = await aPurchaseOf(sold.shirtId);
+      const caio = await aPurchaseOf(other.shirtId);
+
+      await acceptProposal(bia.proposal.id, seller);
+
+      expect(await proposalStatusOf(caio.proposal.id)).toBe("PENDING");
+      expect(await balanceOf(caio.buyer)).toEqual({ availableCents: 15000, heldCents: 35000 });
+    });
+
+    it("uma proposta já encerrada pela mesma camisa não atrapalha o aceite e continua como estava", async () => {
+      const { seller, shirtId } = await aShirtForSale();
+      const caio = await aPurchaseOf(shirtId);
+      await cancelProposal(caio.proposal.id, caio.buyer);
+      const bia = await aPurchaseOf(shirtId);
+
+      await acceptProposal(bia.proposal.id, seller);
+
+      expect(await proposalStatusOf(bia.proposal.id)).toBe("ACCEPTED");
+      expect(await proposalStatusOf(caio.proposal.id)).toBe("CANCELLED");
+    });
+
+    it("se devolver o dinheiro de uma concorrente falha, o aceite inteiro é desfeito", async () => {
+      const { seller, shirtId } = await aShirtForSale();
+      const bia = await aPurchaseOf(shirtId);
+      const caio = await aPurchaseOf(shirtId);
+      await release(caio.proposal.holdId!);
+
+      await expect(acceptProposal(bia.proposal.id, seller)).rejects.toMatchObject({ code: "invalid_transition" });
+
+      expect(await proposalStatusOf(bia.proposal.id)).toBe("PENDING");
+      expect(await proposalStatusOf(caio.proposal.id)).toBe("PENDING");
+      expect(await stateOf(shirtId)).toBe("FREE");
+      expect(await DealModel.countDocuments()).toBe(0);
+      expect(await holdStatusOf(bia.proposal.holdId!)).toBe("ACTIVE");
     });
   });
 });

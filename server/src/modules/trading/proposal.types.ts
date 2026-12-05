@@ -2,9 +2,9 @@
 export const PROPOSAL_TYPES = ["TRADE", "PURCHASE"] as const;
 export type ProposalType = (typeof PROPOSAL_TYPES)[number];
 
-// PENDING -> ACCEPTED, DECLINED, CANCELLED ou EXPIRED. Sem contraproposta no MVP:
-// quem recebe recusa e faz uma proposta nova
-export const PROPOSAL_STATUSES = ["PENDING", "ACCEPTED", "DECLINED", "CANCELLED", "EXPIRED"] as const;
+// PENDING -> ACCEPTED, DECLINED, CANCELLED, EXPIRED ou SUPERSEDED (outra proposta com a mesma camisa foi aceita).
+// Sem contraproposta no MVP: quem recebe recusa e faz uma proposta nova
+export const PROPOSAL_STATUSES = ["PENDING", "ACCEPTED", "DECLINED", "CANCELLED", "EXPIRED", "SUPERSEDED"] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 
 // a proposta como o resto do sistema enxerga
