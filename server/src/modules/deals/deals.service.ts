@@ -1,12 +1,20 @@
 import { clock } from "../../core/clock";
 import { runInTransaction } from "../../core/database/transaction";
 import { DomainError } from "../../core/errors";
+import type { Page } from "../../core/repository/base.repository";
 import { publish } from "../../core/events/publisher";
 import { getShirts, transferShirt } from "../catalog";
 import { settle } from "../wallet";
 import { DealRepository } from "./deal.repository";
 import type { Deal } from "./deal.types";
-import { planDeal, planReceipt, planShipment, type DealCompletion, type OpenDealInput } from "./deals.rules";
+import {
+  assertCanView,
+  planDeal,
+  planReceipt,
+  planShipment,
+  type DealCompletion,
+  type OpenDealInput,
+} from "./deals.rules";
 
 const deals = new DealRepository();
 
@@ -65,4 +73,17 @@ async function complete(deal: Deal, completion: DealCompletion): Promise<void> {
 
   // a reputação das duas partes sobe pelo handler do users, fora desta transação
   await publish([{ type: "DEAL_COMPLETED", payload: { dealId: deal.id, partyIds: deal.partyIds } }]);
+}
+
+// os negócios de quem pediu, mais novos primeiro
+export async function listDeals(userId: string, query: { page: number; pageSize: number }): Promise<Page<Deal>> {
+  return deals.paginateFor(userId, { page: query.page, size: query.pageSize });
+}
+
+// RN-11 um negócio, só para quem participa dele
+export async function getDeal(input: { dealId: string; userId: string }): Promise<Deal> {
+  const deal = await deals.findByIdOrFail(input.dealId);
+  assertCanView(deal, input.userId);
+
+  return deal;
 }

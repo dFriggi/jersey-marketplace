@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Shipment, ShipmentStatus } from "./deal.types";
 import {
+  assertCanView,
   planDeal,
   planReceipt,
   planShipment,
@@ -335,5 +336,23 @@ describe("planReceipt. Recebimento e conclusão , RN-09 e RN-10", () => {
     ["remessa já recebida", trade("IN_TRANSIT", "RECEIVED", "SHIPPED"), bia, "conflict", "invalid_transition"],
   ])("recusa %s", (_case, deal, userId, kind, code) => {
     expect(() => planReceipt(deal, userId, NOW)).toThrow(expect.objectContaining({ kind, code }));
+  });
+});
+
+describe("assertCanView, quem vê o negócio (RN-11)", () => {
+  const deal = { id: "negocio-1", partyIds: [ana, bia] };
+
+  it.each([ana, bia])("%s, que é parte, vê", (userId) => {
+    expect(() => assertCanView(deal, userId)).not.toThrow();
+  });
+
+  it("para quem é de fora, o negócio não existe", () => {
+    expect(() => assertCanView(deal, "caio")).toThrow(
+      expect.objectContaining({
+        kind: "not_found",
+        code: "deal_not_found",
+        message: "Registro negocio-1 não encontrado",
+      })
+    );
   });
 });

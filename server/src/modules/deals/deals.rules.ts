@@ -199,3 +199,10 @@ function completionOf(deal: DealFacts): DealCompletion {
 
   return deal.payment ? { settleHoldId: deal.payment.holdId, transfers } : { transfers };
 }
+
+// RN-11. Só as partes veem o negócio, para quem é de fora, ele não existe
+export function assertCanView(deal: Pick<Deal, "id" | "partyIds">, userId: string): void {
+  if (!deal.partyIds.includes(userId)) {
+    throw new DomainError("not_found", "deal_not_found", `Registro ${deal.id} não encontrado`);
+  }
+}

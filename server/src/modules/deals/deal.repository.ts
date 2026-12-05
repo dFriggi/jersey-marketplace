@@ -1,5 +1,5 @@
 import { Types } from "mongoose";
-import { BaseRepository, type DatabaseDoc } from "../../core/repository/base.repository";
+import { BaseRepository, type DatabaseDoc, type Page, type PageRequest } from "../../core/repository/base.repository";
 import { DealModel, type DealDoc } from "./deal.model";
 import type { Deal, NewDeal } from "./deal.types";
 import type { ReceiptUpdate, ShipmentUpdate } from "./deals.rules";
@@ -69,6 +69,11 @@ export class DealRepository extends BaseRepository<DealDoc, Deal> {
       shipBy: deal.shipBy,
       history: deal.history,
     });
+  }
+
+  // os negócios de quem participa, mais novos primeiro (índice partyIds + createdAt)
+  paginateFor(userId: string, request: Omit<PageRequest, "sort">): Promise<Page<Deal>> {
+    return this.paginate({ partyIds: objectId(userId) }, { ...request, sort: { createdAt: -1, _id: -1 } });
   }
 
   // PENDING -> SHIPPED decidido pela regra, null quando o negocio mudou desde a leitura
