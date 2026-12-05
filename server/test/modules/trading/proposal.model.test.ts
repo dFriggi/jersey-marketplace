@@ -78,7 +78,7 @@ describe("model de proposta (proposals)", () => {
 
   it.each([
     ["type fora da lista", { type: "AUCTION" }],
-    ["status fora da lista", { status: "SUPERSEDED" }],
+    ["status fora da lista", { status: "REJECTED" }],
     ["amountCents com centavo quebrado", { amountCents: 100.5 }],
     ["amountCents zero", { amountCents: 0 }],
     ["sem camisas pedidas", { requestedShirtIds: [] }],

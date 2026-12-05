@@ -13,6 +13,7 @@ import {
   decideCreatePurchase,
   decideCreateTrade,
   decideDecline,
+  decideSupersede,
   type CloseDecision,
   type NewProposal,
 } from "./proposal.rules";
@@ -129,7 +130,25 @@ async function acceptLoaded(proposal: Proposal, actorId: string): Promise<Propos
   const accepted = await proposals.accept(proposal, dealId, clock.now());
   if (!accepted) throw proposalError("proposal_not_pending", { proposalId: proposal.id });
 
+  await closeCompeting(
+    proposal.id,
+    decision.reservations.map((reservation) => reservation.shirtId)
+  );
+
   return accepted;
+}
+
+// RN-T19: encerra as outras propostas pendentes com as camisas que acabaram de ser reservadas e devolve o saldo
+// retido delas. Roda na transação do aceite, ou o aceite e os encerramentos acontecem juntos, ou nada acontece
+async function closeCompeting(acceptedId: string, shirtIds: string[]): Promise<void> {
+  const competing = await proposals.findPendingInvolving(shirtIds, acceptedId);
+
+  for (const other of competing) {
+    const decision = decideSupersede(other);
+
+    const closed = await proposals.close(other, decision.status, clock.now());
+    if (closed && decision.releaseHoldId) await wallet.release(decision.releaseHoldId);
+  }
 }
 
 // fecha a proposta e devolve o saldo retido, na mesma transação
