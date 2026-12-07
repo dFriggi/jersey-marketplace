@@ -4,9 +4,10 @@ import { createApp } from "../../../src/app";
 // a model precisa estar importada antes do syncIndexes, para o indice único de e-mail existir
 import "../../../src/modules/users/user.model";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 
 const app = createApp();
-const ana = { name: "Ana", email: "ana@email.com", password: "senha-forte-123" };
+const ana = { name: "Ana", email: "ana@email.com", password: "senha-forte-123", address: anAddress };
 
 const registerUser = async (user = ana) => (await request(app).post("/auth/register").send(user)).body;
 
@@ -102,7 +103,7 @@ describe("login, logout e /users/me", () => {
     });
 
     it("cada um ve o próprio perfil", async () => {
-      const bia = { name: "Bia", email: "bia@email.com", password: "outra-senha-456" };
+      const bia = { name: "Bia", email: "bia@email.com", password: "outra-senha-456", address: anAddress };
       await registerUser();
       await registerUser(bia);
 

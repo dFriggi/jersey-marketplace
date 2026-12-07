@@ -2,17 +2,22 @@ import bcrypt from "bcryptjs";
 import { signToken } from "../../core/auth/token";
 import { DomainError } from "../../core/errors";
 import { UserRepository } from "./user.repository";
-import type { User } from "./user.types";
+import type { Address, User } from "./user.types";
 
 const users = new UserRepository();
 
 const BCRYPT_COST = 10;
 
 //senha chega validada pela rota e aqui vira hash e nunca é gravada
-export async function register(input: { name: string; email: string; password: string }): Promise<User> {
+export async function register(input: {
+  name: string;
+  email: string;
+  password: string;
+  address: Address;
+}): Promise<User> {
   const passwordHash = await bcrypt.hash(input.password, BCRYPT_COST);
 
-  return users.create({ name: input.name, email: input.email, passwordHash });
+  return users.create({ name: input.name, email: input.email, passwordHash, address: input.address });
 }
 
 // email que não existe e senha errada dão o mesmo erro

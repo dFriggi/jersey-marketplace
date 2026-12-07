@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { getUser } from "../../../src/modules/users";
 import { UserRepository } from "../../../src/modules/users/user.repository";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 
 const users = new UserRepository();
-const aUser = () => users.create({ name: "Ana", email: "ana@email.com", passwordHash: "hash" });
+const aUser = () => users.create({ name: "Ana", email: "ana@email.com", passwordHash: "hash", address: anAddress });
 
 describe("getUser (contrato de users para outros módulos)", () => {
   useTestDatabase();

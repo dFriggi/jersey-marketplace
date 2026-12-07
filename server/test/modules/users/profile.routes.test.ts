@@ -4,10 +4,11 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../../../src/app";
 import { UserRepository } from "../../../src/modules/users/user.repository";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 
 const app = createApp();
 const users = new UserRepository();
-const ana = { name: "Ana", email: "ana@email.com", password: "senha-forte-123" };
+const ana = { name: "Ana", email: "ana@email.com", password: "senha-forte-123", address: anAddress };
 
 describe("GET /users/:id (perfil público)", () => {
   useTestDatabase();

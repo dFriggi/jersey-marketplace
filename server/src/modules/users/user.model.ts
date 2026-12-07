@@ -1,5 +1,5 @@
 import mongoose, { model, Schema, type Model } from "mongoose";
-import { INITIAL_REPUTATION, USER_ROLES, type UserRole } from "./user.types";
+import { BRAZILIAN_STATES, INITIAL_REPUTATION, USER_ROLES, type Address, type UserRole } from "./user.types";
 
 export interface UserDoc {
   name: string;
@@ -7,9 +7,24 @@ export interface UserDoc {
   passwordHash: string;
   roles: UserRole[];
   reputationScore: number;
+  address: Address;
   createdAt: Date;
   updatedAt: Date;
 }
+
+// subdocumento sem _id, porque o endereço é parte do usuário
+const AddressSchema = new Schema<Address>(
+  {
+    zipCode: { type: String, required: true, match: /^\d{8}$/ },
+    street: { type: String, required: true, trim: true },
+    number: { type: String, required: true, trim: true },
+    complement: { type: String, trim: true },
+    district: { type: String, required: true, trim: true },
+    city: { type: String, required: true, trim: true },
+    state: { type: String, enum: BRAZILIAN_STATES, required: true },
+  },
+  { _id: false }
+);
 
 const UserSchema = new Schema<UserDoc>(
   {
@@ -22,6 +37,7 @@ const UserSchema = new Schema<UserDoc>(
       default: INITIAL_REPUTATION,
       validate: { validator: Number.isInteger, message: "reputationScore deve ser inteiro" },
     },
+    address: { type: AddressSchema, required: true },
   },
   { collection: "users", timestamps: true, versionKey: false }
 );
