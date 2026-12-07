@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 import { DealModel } from "../../../src/modules/deals/deal.model";
 import { DealRepository } from "../../../src/modules/deals/deal.repository";
 import type { DealHistoryEntry, NewDeal } from "../../../src/modules/deals/deal.types";
-import type { DealCancellation, ReceiptUpdate, ShipmentUpdate } from "../../../src/modules/deals/deals.rules";
+import type {
+  DealCancellation,
+  DisputeOpening,
+  ReceiptUpdate,
+  ResolutionPlan,
+  ShipmentUpdate,
+} from "../../../src/modules/deals/deals.rules";
 import { useTestDatabase } from "../../helpers/database";
 
 const repository = new DealRepository();
@@ -326,6 +332,128 @@ describe("DealRepository", () => {
       expect(await repository.markCancelled(deal.id, 0, cancellation(deal.payment!.holdId))).toBeNull();
 
       expect(await repository.findById(deal.id)).toEqual(cancelled);
+    });
+  });
+  describe("disputa", () => {
+    const OPENED_AT_DISPUTE = new Date("2026-11-28T12:00:00Z");
+    const RESOLVED_AT = new Date("2026-11-29T12:00:00Z");
+    const mediator = newId();
+    const opening = (openedById?: string): DisputeOpening => ({
+      ...(openedById ? { openedById } : {}),
+      reason: "Chegou a camisa errada",
+      openedAt: OPENED_AT_DISPUTE,
+      statusChange: { status: "DISPUTED", at: OPENED_AT_DISPUTE, note: "Chegou a camisa errada" },
+    });
+    const cancelPlan = (holdId: string): ResolutionPlan => ({
+      resolution: {
+        outcome: "CANCEL",
+        justification: "Vendedora não comprovou",
+        mediatorId: mediator,
+        resolvedAt: RESOLVED_AT,
+      },
+      statusChange: { status: "CANCELLED", at: RESOLVED_AT, note: "Vendedora não comprovou" },
+      cancellation: {
+        statusChange: { status: "CANCELLED", at: RESOLVED_AT, note: "Vendedora não comprovou" },
+        refundHoldId: holdId,
+        releaseShirtIds: [],
+      },
+    });
+
+    it("markDisputed congela em DISPUTED, guarda quem abriu e o motivo, e o negócio continua ativo", async () => {
+      const deal = await repository.create(aPurchase());
+
+      const updated = await repository.markDisputed(deal.id, 0, opening(buyer));
+
+      expect(updated).toMatchObject({
+        status: "DISPUTED",
+        active: true,
+        version: 1,
+        dispute: { openedById: buyer, reason: "Chegou a camisa errada", openedAt: OPENED_AT_DISPUTE },
+      });
+      expect(updated!.history.at(-1)).toEqual({
+        status: "DISPUTED",
+        at: OPENED_AT_DISPUTE,
+        note: "Chegou a camisa errada",
+      });
+    });
+
+    it("markDisputed sem quem abriu, como faz o job, não grava openedById", async () => {
+      const deal = await repository.create(aPurchase());
+
+      const updated = await repository.markDisputed(deal.id, 0, opening());
+
+      expect(updated!.dispute).not.toHaveProperty("openedById");
+    });
+
+    it("markDisputed com a versão desatualizada devolve null e não grava nada", async () => {
+      const deal = await repository.create(aPurchase());
+
+      expect(await repository.markDisputed(deal.id, 1, opening(buyer))).toBeNull();
+      expect(await repository.findById(deal.id)).toEqual(deal);
+    });
+
+    it("markResolved cancela, tira dos ativos, devolve o pagamento e guarda a decisão", async () => {
+      const deal = await repository.create(aPurchase());
+      await repository.markDisputed(deal.id, 0, opening(buyer));
+
+      const updated = await repository.markResolved(deal.id, 1, cancelPlan(deal.payment!.holdId));
+
+      expect(updated).toMatchObject({
+        status: "CANCELLED",
+        active: false,
+        payment: { status: "REFUNDED" },
+        version: 2,
+      });
+      expect(updated!.dispute!.resolution).toEqual({
+        outcome: "CANCEL",
+        justification: "Vendedora não comprovou",
+        mediatorId: mediator,
+        resolvedAt: RESOLVED_AT,
+      });
+      expect(updated!.history.at(-1)).toEqual({
+        status: "CANCELLED",
+        at: RESOLVED_AT,
+        note: "Vendedora não comprovou",
+      });
+    });
+
+    it("markResolved concluindo liquida o pagamento", async () => {
+      const deal = await repository.create(aPurchase());
+      await repository.markDisputed(deal.id, 0, opening(buyer));
+
+      const updated = await repository.markResolved(deal.id, 1, {
+        resolution: {
+          outcome: "COMPLETE",
+          justification: "Camisa certa",
+          mediatorId: mediator,
+          resolvedAt: RESOLVED_AT,
+        },
+        statusChange: { status: "COMPLETED", at: RESOLVED_AT, note: "Camisa certa" },
+        completion: { settleHoldId: deal.payment!.holdId, transfers: [] },
+      });
+
+      expect(updated).toMatchObject({ status: "COMPLETED", active: false, payment: { status: "SETTLED" } });
+    });
+
+    it("markResolved com a versão desatualizada devolve null e não grava nada", async () => {
+      const deal = await repository.create(aPurchase());
+      const disputed = await repository.markDisputed(deal.id, 0, opening(buyer));
+
+      expect(await repository.markResolved(deal.id, 0, cancelPlan(deal.payment!.holdId))).toBeNull();
+      expect(await repository.findById(deal.id)).toEqual(disputed);
+    });
+
+    it("paginateDisputed traz só as disputas, as mais antigas primeiro", async () => {
+      const older = await repository.create(aPurchase());
+      const newer = await repository.create(aPurchase());
+      await repository.create(aPurchase());
+      await repository.markDisputed(newer.id, 0, { ...opening(buyer), openedAt: RESOLVED_AT });
+      await repository.markDisputed(older.id, 0, opening(buyer));
+
+      const page = await repository.paginateDisputed({ page: 1, size: 10 });
+
+      expect(page.total).toBe(2);
+      expect(page.docs.map((deal) => deal.id)).toEqual([older.id, newer.id]);
     });
   });
 });

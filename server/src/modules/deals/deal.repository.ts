@@ -1,10 +1,30 @@
 import { Types } from "mongoose";
 import { BaseRepository, type DatabaseDoc, type Page, type PageRequest } from "../../core/repository/base.repository";
-import { DealModel, type DealDoc } from "./deal.model";
-import type { Deal, NewDeal } from "./deal.types";
-import type { DealCancellation, ReceiptUpdate, ShipmentUpdate } from "./deals.rules";
+import { DealModel, type DealDisputeDoc, type DealDoc } from "./deal.model";
+import type { Deal, DealDispute, NewDeal } from "./deal.types";
+import type { DealCancellation, DisputeOpening, ReceiptUpdate, ResolutionPlan, ShipmentUpdate } from "./deals.rules";
 
 const objectId = (id: string) => new Types.ObjectId(id);
+
+function toDispute(dispute: DealDisputeDoc): DealDispute {
+  const { resolution } = dispute;
+
+  return {
+    ...(dispute.openedById ? { openedById: String(dispute.openedById) } : {}),
+    reason: dispute.reason,
+    openedAt: dispute.openedAt,
+    ...(resolution
+      ? {
+          resolution: {
+            outcome: resolution.outcome,
+            justification: resolution.justification,
+            mediatorId: String(resolution.mediatorId),
+            resolvedAt: resolution.resolvedAt,
+          },
+        }
+      : {}),
+  };
+}
 
 export class DealRepository extends BaseRepository<DealDoc, Deal> {
   constructor() {
@@ -40,9 +60,14 @@ export class DealRepository extends BaseRepository<DealDoc, Deal> {
         status: doc.payment.status,
       },
       status: doc.status,
+      ...(doc.dispute ? { dispute: toDispute(doc.dispute) } : {}),
       active: doc.active,
       shipBy: doc.shipBy,
-      history: doc.history.map((entry) => ({ status: entry.status, at: entry.at })),
+      history: doc.history.map((entry) => ({
+        status: entry.status,
+        at: entry.at,
+        ...(entry.note ? { note: entry.note } : {}),
+      })),
       version: doc.version,
       createdAt: doc.createdAt,
     };
@@ -76,12 +101,52 @@ export class DealRepository extends BaseRepository<DealDoc, Deal> {
     return this.paginate({ partyIds: objectId(userId) }, { ...request, sort: { createdAt: -1, _id: -1 } });
   }
 
-  // negócios com o prazo de envio vencido e nenhuma remessa enviada
-  // a troca com uma remessa já enviada fica de fora para não voltar em todo ciclo do job
+  // negócios esperando envio com o prazo vencido, os mais antigos primeiro (índice status + shipBy)
   findOverdue(now: Date, limit: number): Promise<Deal[]> {
-    return this.list(
-      { status: "AWAITING_SHIPMENT", shipBy: { $lt: now }, "shipments.status": { $nin: ["SHIPPED", "RECEIVED"] } },
-      { sort: { shipBy: 1, _id: 1 }, limit }
+    return this.list({ status: "AWAITING_SHIPMENT", shipBy: { $lt: now } }, { sort: { shipBy: 1, _id: 1 }, limit });
+  }
+
+  // as disputas abertas, as mais antigas primeiro, para o mediador
+  paginateDisputed(request: Omit<PageRequest, "sort">): Promise<Page<Deal>> {
+    return this.paginate({ status: "DISPUTED" }, { ...request, sort: { "dispute.openedAt": 1, _id: 1 } });
+  }
+
+  // -> DISPUTED decidido pela regra, null quando o negócio mudou desde a leitura
+  // o negócio continua ativo, as camisas seguem presas até o mediador decidir
+  markDisputed(dealId: string, expectedVersion: number, opening: DisputeOpening): Promise<Deal | null> {
+    const { openedById, reason, openedAt, statusChange } = opening;
+
+    return this.compareAndSet(
+      { _id: objectId(dealId), version: expectedVersion },
+      {
+        $set: {
+          status: statusChange.status,
+          dispute: { ...(openedById ? { openedById: objectId(openedById) } : {}), reason, openedAt },
+        },
+        $push: { history: statusChange },
+        $inc: { version: 1 },
+      }
+    );
+  }
+
+  // DISPUTED -> COMPLETED ou CANCELLED decidido pelo mediador, null quando o negócio mudou desde a leitura
+  // o negócio sai dos ativos e o pagamento fica liquidado ou devolvido
+  markResolved(dealId: string, expectedVersion: number, plan: ResolutionPlan): Promise<Deal | null> {
+    const { resolution, statusChange, completion, cancellation } = plan;
+
+    return this.compareAndSet(
+      { _id: objectId(dealId), version: expectedVersion },
+      {
+        $set: {
+          status: statusChange.status,
+          active: false,
+          "dispute.resolution": { ...resolution, mediatorId: objectId(resolution.mediatorId) },
+          ...(completion?.settleHoldId ? { "payment.status": "SETTLED" } : {}),
+          ...(cancellation?.refundHoldId ? { "payment.status": "REFUNDED" } : {}),
+        },
+        $push: { history: statusChange },
+        $inc: { version: 1 },
+      }
     );
   }
 

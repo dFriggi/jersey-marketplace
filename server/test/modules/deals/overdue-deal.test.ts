@@ -3,9 +3,9 @@ import { fixedClock, setClock } from "../../../src/core/clock";
 import { reserveShirts } from "../../../src/modules/catalog";
 import { ListingModel } from "../../../src/modules/catalog/listing.model";
 import { ShirtModel } from "../../../src/modules/catalog/shirt.model";
-import { cancelOverdueDeals, openDeal } from "../../../src/modules/deals";
+import { enforceShippingDeadlines, openDeal } from "../../../src/modules/deals";
 import { DealModel } from "../../../src/modules/deals/deal.model";
-import { SHIPPING_DEADLINE_MS } from "../../../src/modules/deals/deals.rules";
+import { MISSED_DEADLINE_REASON, SHIPPING_DEADLINE_MS } from "../../../src/modules/deals/deals.rules";
 import { shipDeal } from "../../../src/modules/deals/deals.service";
 import { hold, moveToEscrow } from "../../../src/modules/wallet";
 import { HoldModel } from "../../../src/modules/wallet/hold.model";
@@ -22,7 +22,7 @@ const stateOf = async (shirtId: string) => (await ShirtModel.findById(shirtId).l
 const listingStatusOf = async (listingId: string) => (await ListingModel.findById(listingId).lean())?.status;
 const holdStatusOf = async (holdId: string) => (await HoldModel.findById(holdId).lean())?.status;
 
-describe("cancelar negócios com o prazo de envio vencido", () => {
+describe("prazo de envio vencido", () => {
   useTestDatabase();
   afterEach(() => vi.restoreAllMocks());
 
@@ -76,7 +76,7 @@ describe("cancelar negócios com o prazo de envio vencido", () => {
       const { dealId } = await aPurchase();
       pastDeadline(clock);
 
-      expect(await cancelOverdueDeals()).toBe(1);
+      expect(await enforceShippingDeadlines()).toBe(1);
 
       const deal = await dealOf(dealId);
       expect(deal).toMatchObject({ status: "CANCELLED", active: false, payment: { status: "REFUNDED" } });
@@ -88,7 +88,7 @@ describe("cancelar negócios com o prazo de envio vencido", () => {
       const { buyer, seller, holdId } = await aPurchase();
       pastDeadline(clock);
 
-      await cancelOverdueDeals();
+      await enforceShippingDeadlines();
 
       expect(await balanceOf(buyer)).toEqual({ availableCents: 50000, heldCents: 0 });
       expect(await balanceOf(seller)).toEqual({ availableCents: 0, heldCents: 0 });
@@ -100,7 +100,7 @@ describe("cancelar negócios com o prazo de envio vencido", () => {
       const { seller, shirtId, listingId } = await aPurchase();
       pastDeadline(clock);
 
-      await cancelOverdueDeals();
+      await enforceShippingDeadlines();
 
       const shirt = await ShirtModel.findById(shirtId).lean();
       expect(shirt?.state).toBe("FREE");
@@ -112,7 +112,7 @@ describe("cancelar negócios com o prazo de envio vencido", () => {
       const clock = aClock();
       const { seller, dealId } = await aPurchase();
       pastDeadline(clock);
-      await cancelOverdueDeals();
+      await enforceShippingDeadlines();
 
       await expect(ship(dealId, seller)).rejects.toMatchObject({ kind: "conflict", code: "deal_closed" });
     });
@@ -121,7 +121,7 @@ describe("cancelar negócios com o prazo de envio vencido", () => {
       const clock = aClock();
       const { seller, shirtId } = await aPurchase();
       pastDeadline(clock);
-      await cancelOverdueDeals();
+      await enforceShippingDeadlines();
 
       await reserveShirts([{ shirtId, ownerId: seller }]);
       const { dealId } = await openDeal({
@@ -138,7 +138,7 @@ describe("cancelar negócios com o prazo de envio vencido", () => {
     const { anaShirt, biaShirt, dealId } = await aTrade();
     pastDeadline(clock);
 
-    expect(await cancelOverdueDeals()).toBe(1);
+    expect(await enforceShippingDeadlines()).toBe(1);
 
     const deal = await dealOf(dealId);
     expect(deal).toMatchObject({ status: "CANCELLED", active: false });
@@ -153,7 +153,7 @@ describe("cancelar negócios com o prazo de envio vencido", () => {
       const { dealId, shirtId } = await aPurchase();
       clock.advance(SHIPPING_DEADLINE_MS);
 
-      expect(await cancelOverdueDeals()).toBe(0);
+      expect(await enforceShippingDeadlines()).toBe(0);
       expect((await dealOf(dealId))?.status).toBe("AWAITING_SHIPMENT");
       expect(await stateOf(shirtId)).toBe("RESERVED");
     });
@@ -164,21 +164,38 @@ describe("cancelar negócios com o prazo de envio vencido", () => {
       await ship(dealId, seller);
       pastDeadline(clock);
 
-      expect(await cancelOverdueDeals()).toBe(0);
+      expect(await enforceShippingDeadlines()).toBe(0);
       expect((await dealOf(dealId))?.status).toBe("IN_TRANSIT");
       expect(await balanceOf(buyer)).toEqual({ availableCents: 15000, heldCents: 0 });
     });
+  });
 
-    it("troca em que só a Ana enviou fica como está, porque é caso de disputa", async () => {
+  describe("troca em que só um lado enviou", () => {
+    it("vai para a disputa sem quem a abriu, com o motivo no histórico, e as camisas continuam presas", async () => {
       const clock = aClock();
       const { ana, anaShirt, biaShirt, dealId } = await aTrade();
       await ship(dealId, ana);
       pastDeadline(clock);
 
-      expect(await cancelOverdueDeals()).toBe(0);
-      expect((await dealOf(dealId))?.status).toBe("AWAITING_SHIPMENT");
+      expect(await enforceShippingDeadlines()).toBe(1);
+
+      const deal = await dealOf(dealId);
+      expect(deal).toMatchObject({ status: "DISPUTED", active: true, dispute: { reason: MISSED_DEADLINE_REASON } });
+      expect(deal!.dispute!.openedById).toBeUndefined();
+      expect(deal!.history.at(-1)).toEqual({ status: "DISPUTED", at: clock.now(), note: MISSED_DEADLINE_REASON });
       expect(await stateOf(anaShirt)).toBe("RESERVED");
       expect(await stateOf(biaShirt)).toBe("RESERVED");
+    });
+
+    it("rodar de novo não abre outra disputa", async () => {
+      const clock = aClock();
+      const { ana, dealId } = await aTrade();
+      await ship(dealId, ana);
+      pastDeadline(clock);
+      await enforceShippingDeadlines();
+
+      expect(await enforceShippingDeadlines()).toBe(0);
+      expect((await dealOf(dealId))?.history.filter((entry) => entry.status === "DISPUTED")).toHaveLength(1);
     });
   });
 
@@ -186,9 +203,9 @@ describe("cancelar negócios com o prazo de envio vencido", () => {
     const clock = aClock();
     const { buyer } = await aPurchase();
     pastDeadline(clock);
-    await cancelOverdueDeals();
+    await enforceShippingDeadlines();
 
-    expect(await cancelOverdueDeals()).toBe(0);
+    expect(await enforceShippingDeadlines()).toBe(0);
     expect(await balanceOf(buyer)).toEqual({ availableCents: 50000, heldCents: 0 });
   });
 
@@ -201,24 +218,12 @@ describe("cancelar negócios com o prazo de envio vencido", () => {
     const third = await aTrade();
     pastDeadline(clock);
 
-    expect(await cancelOverdueDeals(2)).toBe(2);
+    expect(await enforceShippingDeadlines(2)).toBe(2);
     expect((await dealOf(first.dealId))?.status).toBe("CANCELLED");
     expect((await dealOf(second.dealId))?.status).toBe("CANCELLED");
     expect((await dealOf(third.dealId))?.status).toBe("AWAITING_SHIPMENT");
 
-    expect(await cancelOverdueDeals(2)).toBe(1);
-  });
-
-  it("a troca parada com um envio não ocupa o limite, o negócio vencido depois dela é cancelado", async () => {
-    const clock = aClock();
-    const stuck = await aTrade();
-    await ship(stuck.dealId, stuck.ana);
-    clock.advance(1000);
-    const overdue = await aTrade();
-    pastDeadline(clock);
-
-    expect(await cancelOverdueDeals(1)).toBe(1);
-    expect((await dealOf(overdue.dealId))?.status).toBe("CANCELLED");
+    expect(await enforceShippingDeadlines(2)).toBe(1);
   });
 
   it("3 jobs ao mesmo tempo. Negócio é cancelado uma vez só e o dinheiro volta uma vez só", async () => {
@@ -227,7 +232,11 @@ describe("cancelar negócios com o prazo de envio vencido", () => {
     const { buyer, dealId } = await aPurchase();
     pastDeadline(clock);
 
-    const results = await Promise.allSettled([cancelOverdueDeals(), cancelOverdueDeals(), cancelOverdueDeals()]);
+    const results = await Promise.allSettled([
+      enforceShippingDeadlines(),
+      enforceShippingDeadlines(),
+      enforceShippingDeadlines(),
+    ]);
 
     const cancelled = results.map((result) => (result.status === "fulfilled" ? result.value : 0));
     expect(cancelled.reduce((sum, count) => sum + count, 0)).toBe(1);
@@ -245,7 +254,7 @@ describe("cancelar negócios com o prazo de envio vencido", () => {
     await ShirtModel.updateOne({ _id: broken.shirtId }, { state: "FREE" });
     pastDeadline(clock);
 
-    expect(await cancelOverdueDeals()).toBe(1);
+    expect(await enforceShippingDeadlines()).toBe(1);
 
     expect(log).toHaveBeenCalledOnce();
     expect(await dealOf(broken.dealId)).toMatchObject({ status: "AWAITING_SHIPMENT", active: true });

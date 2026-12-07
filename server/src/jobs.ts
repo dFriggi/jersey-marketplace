@@ -1,5 +1,5 @@
 import { dispatchPendingEvents } from "./core/events/dispatcher";
-import { cancelOverdueDeals } from "./modules/deals";
+import { enforceShippingDeadlines } from "./modules/deals";
 
 export interface Job {
   name: string;
@@ -8,7 +8,7 @@ export interface Job {
 
 // o que roda a cada ciclo, em ordem
 const JOBS: readonly Job[] = [
-  { name: "cancelar negócios com o prazo de envio vencido", run: () => cancelOverdueDeals() },
+  { name: "aplicar o prazo de envio dos negócios", run: () => enforceShippingDeadlines() },
   { name: "entregar eventos", run: dispatchPendingEvents },
 ];
 

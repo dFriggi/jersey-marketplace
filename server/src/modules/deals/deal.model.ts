@@ -2,10 +2,12 @@ import mongoose, { model, Schema, type Model, type Types } from "mongoose";
 import {
   DEAL_ORIGIN_TYPES,
   DEAL_STATUSES,
+  DISPUTE_OUTCOMES,
   PAYMENT_STATUSES,
   SHIPMENT_STATUSES,
   type DealOriginType,
   type DealStatus,
+  type DisputeOutcome,
   type PaymentStatus,
   type ShipmentStatus,
 } from "./deal.types";
@@ -44,6 +46,21 @@ export interface DealPaymentDoc {
 export interface DealHistoryEntryDoc {
   status: DealStatus;
   at: Date;
+  note?: string;
+}
+
+export interface DisputeResolutionDoc {
+  outcome: DisputeOutcome;
+  justification: string;
+  mediatorId: Types.ObjectId;
+  resolvedAt: Date;
+}
+
+export interface DealDisputeDoc {
+  openedById?: Types.ObjectId;
+  reason: string;
+  openedAt: Date;
+  resolution?: DisputeResolutionDoc;
 }
 
 // o negócio nasce do aceite de uma proposta e acompanha as remessas até concluir
@@ -54,7 +71,8 @@ export interface DealDoc {
   shipments: ShipmentDoc[];
   payment?: DealPaymentDoc;
   status: DealStatus;
-  // true em AWAITING_SHIPMENT e IN_TRANSIT: é o que o índice único parcial usa
+  dispute?: DealDisputeDoc;
+  // true em AWAITING_SHIPMENT, IN_TRANSIT e DISPUTED: é o que o índice único parcial usa
   active: boolean;
   shipBy: Date;
   history: DealHistoryEntryDoc[];
@@ -119,6 +137,27 @@ const DealHistoryEntrySchema = new Schema<DealHistoryEntryDoc>(
   {
     status: { type: String, enum: DEAL_STATUSES, required: true },
     at: { type: Date, required: true },
+    note: String,
+  },
+  { _id: false }
+);
+
+const DisputeResolutionSchema = new Schema<DisputeResolutionDoc>(
+  {
+    outcome: { type: String, enum: DISPUTE_OUTCOMES, required: true },
+    justification: { type: String, required: true },
+    mediatorId: { type: Schema.Types.ObjectId, required: true },
+    resolvedAt: { type: Date, required: true },
+  },
+  { _id: false }
+);
+
+const DealDisputeSchema = new Schema<DealDisputeDoc>(
+  {
+    openedById: Schema.Types.ObjectId,
+    reason: { type: String, required: true },
+    openedAt: { type: Date, required: true },
+    resolution: DisputeResolutionSchema,
   },
   { _id: false }
 );
@@ -137,6 +176,7 @@ const DealSchema = new Schema<DealDoc>(
     },
     payment: DealPaymentSchema,
     status: { type: String, enum: DEAL_STATUSES, default: "AWAITING_SHIPMENT" },
+    dispute: DealDisputeSchema,
     active: { type: Boolean, default: true },
     shipBy: { type: Date, required: true },
     history: { type: [DealHistoryEntrySchema], default: [] },
