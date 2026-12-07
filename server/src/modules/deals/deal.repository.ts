@@ -2,7 +2,7 @@ import { Types } from "mongoose";
 import { BaseRepository, type DatabaseDoc, type Page, type PageRequest } from "../../core/repository/base.repository";
 import { DealModel, type DealDoc } from "./deal.model";
 import type { Deal, NewDeal } from "./deal.types";
-import type { ReceiptUpdate, ShipmentUpdate } from "./deals.rules";
+import type { DealCancellation, ReceiptUpdate, ShipmentUpdate } from "./deals.rules";
 
 const objectId = (id: string) => new Types.ObjectId(id);
 
@@ -74,6 +74,32 @@ export class DealRepository extends BaseRepository<DealDoc, Deal> {
   // os negócios de quem participa, mais novos primeiro (índice partyIds + createdAt)
   paginateFor(userId: string, request: Omit<PageRequest, "sort">): Promise<Page<Deal>> {
     return this.paginate({ partyIds: objectId(userId) }, { ...request, sort: { createdAt: -1, _id: -1 } });
+  }
+
+  // negócios com o prazo de envio vencido e nenhuma remessa enviada
+  // a troca com uma remessa já enviada fica de fora para não voltar em todo ciclo do job
+  findOverdue(now: Date, limit: number): Promise<Deal[]> {
+    return this.list(
+      { status: "AWAITING_SHIPMENT", shipBy: { $lt: now }, "shipments.status": { $nin: ["SHIPPED", "RECEIVED"] } },
+      { sort: { shipBy: 1, _id: 1 }, limit }
+    );
+  }
+
+  // AWAITING_SHIPMENT -> CANCELLED decidido pela regra, null quando o negócio mudou desde a leitura
+  // o negócio sai dos ativos, liberando as camisas no índice parcial, e o pagamento fica devolvido
+  markCancelled(dealId: string, expectedVersion: number, cancellation: DealCancellation): Promise<Deal | null> {
+    return this.compareAndSet(
+      { _id: objectId(dealId), version: expectedVersion },
+      {
+        $set: {
+          status: cancellation.statusChange.status,
+          active: false,
+          ...(cancellation.refundHoldId ? { "payment.status": "REFUNDED" } : {}),
+        },
+        $push: { history: cancellation.statusChange },
+        $inc: { version: 1 },
+      }
+    );
   }
 
   // PENDING -> SHIPPED decidido pela regra, null quando o negocio mudou desde a leitura

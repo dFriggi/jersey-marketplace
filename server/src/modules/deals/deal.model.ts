@@ -151,5 +151,7 @@ DealSchema.index({ shirtIds: 1 }, { unique: true, partialFilterExpression: { act
 DealSchema.index({ "origin.type": 1, "origin.refId": 1 }, { unique: true });
 // meus negócios, mais novos primeiro
 DealSchema.index({ partyIds: 1, createdAt: -1 });
+// job do prazo de envio. Negócios esperando envio, pelo prazo
+DealSchema.index({ status: 1, shipBy: 1 });
 
 export const DealModel: Model<DealDoc> = (mongoose.models.Deal as Model<DealDoc>) ?? model<DealDoc>("Deal", DealSchema);

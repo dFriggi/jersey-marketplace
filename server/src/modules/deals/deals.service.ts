@@ -3,15 +3,17 @@ import { runInTransaction } from "../../core/database/transaction";
 import { DomainError } from "../../core/errors";
 import type { Page } from "../../core/repository/base.repository";
 import { publish } from "../../core/events/publisher";
-import { getShirts, transferShirt } from "../catalog";
-import { settle } from "../wallet";
+import { getShirts, releaseShirts, transferShirt } from "../catalog";
+import { release, settle } from "../wallet";
 import { DealRepository } from "./deal.repository";
 import type { Deal } from "./deal.types";
 import {
   assertCanView,
   planDeal,
+  planExpiry,
   planReceipt,
   planShipment,
+  type DealCancellation,
   type DealCompletion,
   type OpenDealInput,
 } from "./deals.rules";
@@ -73,6 +75,40 @@ async function complete(deal: Deal, completion: DealCompletion): Promise<void> {
 
   // a reputação das duas partes sobe pelo handler do users, fora desta transação
   await publish([{ type: "DEAL_COMPLETED", payload: { dealId: deal.id, partyIds: deal.partyIds } }]);
+}
+
+// job do RN-12 cancela os negócios com o prazo de envio vencido em que ninguém enviou nada. Devolve quantos cancelou.
+export async function cancelOverdueDeals(limit = 100): Promise<number> {
+  const now = clock.now();
+  const due = await deals.findOverdue(now, limit);
+  let cancelled = 0;
+
+  for (const deal of due) {
+    const cancellation = planExpiry(deal, now);
+    if (!cancellation) continue;
+
+    try {
+      const done = await runInTransaction(async () => {
+        // se o negócio mudou depois da leitura, ele só é pulado neste ciclo
+        const updated = await deals.markCancelled(deal.id, deal.version, cancellation);
+        if (updated) await cancel(cancellation);
+        return updated !== null;
+      });
+
+      if (done) cancelled++;
+    } catch (error) {
+      console.error(`Falha ao cancelar o negócio ${deal.id} pelo prazo de envio:`, error);
+    }
+  }
+
+  return cancelled;
+}
+
+// o escrow volta para quem pagou e as camisas ficam livres
+async function cancel(cancellation: DealCancellation): Promise<void> {
+  if (cancellation.refundHoldId) await release(cancellation.refundHoldId);
+
+  await releaseShirts(cancellation.releaseShirtIds);
 }
 
 // os negócios de quem pediu, mais novos primeiro
