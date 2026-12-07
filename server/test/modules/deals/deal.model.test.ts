@@ -42,6 +42,12 @@ describe("model de negócio (deals)", () => {
     expect(indexes.map((index) => index.key)).toContainEqual({ partyIds: 1, createdAt: -1 });
   });
 
+  it("o syncIndexes cria o índice do job de prazo de envio", async () => {
+    const indexes = await DealModel.collection.indexes();
+
+    expect(indexes.map((index) => index.key)).toContainEqual({ status: 1, shipBy: 1 });
+  });
+
   it("recusa a mesma camisa em dois negócios ativos", async () => {
     await DealModel.create(aDeal());
 

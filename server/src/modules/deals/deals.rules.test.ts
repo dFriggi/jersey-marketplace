@@ -3,10 +3,12 @@ import type { Shipment, ShipmentStatus } from "./deal.types";
 import {
   assertCanView,
   planDeal,
+  planExpiry,
   planReceipt,
   planShipment,
   statusFromShipments,
   type DealFacts,
+  type ExpiryFacts,
   type OpenDealInput,
   type ShirtCopyFacts,
 } from "./deals.rules";
@@ -354,5 +356,66 @@ describe("assertCanView, quem vê o negócio (RN-11)", () => {
         message: "Registro negocio-1 não encontrado",
       })
     );
+  });
+});
+
+describe("planExpiry, prazo de envio vencido (RN-12)", () => {
+  const ONE_MS_LATE = new Date(FIVE_DAYS_LATER.getTime() + 1);
+  const remessa = (fromUserId: string, toUserId: string, shirtIds: string[], status: ShipmentStatus): Shipment => ({
+    fromUserId,
+    toUserId,
+    items: shirtIds.map(copyOf),
+    status,
+  });
+  const payment = { payerId: ana, payeeId: bia, amountCents: 35000, holdId: "hold-1", status: "IN_ESCROW" as const };
+
+  const sale = (overrides: Partial<ExpiryFacts> = {}): ExpiryFacts => ({
+    status: "AWAITING_SHIPMENT",
+    shipments: [remessa(bia, ana, ["c1"], "PENDING")],
+    shipBy: FIVE_DAYS_LATER,
+    payment,
+    shirtIds: ["c1"],
+    ...overrides,
+  });
+
+  const trade = (anaSends: ShipmentStatus = "PENDING", biaSends: ShipmentStatus = "PENDING"): ExpiryFacts => ({
+    status: "AWAITING_SHIPMENT",
+    shipments: [remessa(ana, bia, ["c1"], anaSends), remessa(bia, ana, ["c2", "c3"], biaSends)],
+    shipBy: FIVE_DAYS_LATER,
+    shirtIds: ["c1", "c2", "c3"],
+  });
+
+  it("venda sem envio, 1 ms depois do prazo, cancela, devolve o escrow e libera a camisa", () => {
+    expect(planExpiry(sale(), ONE_MS_LATE)).toEqual({
+      statusChange: { status: "CANCELLED", at: ONE_MS_LATE },
+      refundHoldId: "hold-1",
+      releaseShirtIds: ["c1"],
+    });
+  });
+
+  it("troca sem envio cancela e libera todas as camisas, sem dinheiro para devolver", () => {
+    const cancellation = planExpiry(trade(), ONE_MS_LATE);
+
+    expect(cancellation).toEqual({
+      statusChange: { status: "CANCELLED", at: ONE_MS_LATE },
+      releaseShirtIds: ["c1", "c2", "c3"],
+    });
+    expect(cancellation).not.toHaveProperty("refundHoldId");
+  });
+
+  it.each<[string, ExpiryFacts, Date]>([
+    ["antes do prazo", sale(), NOW],
+    ["no último instante do prazo, quando ainda dá para enviar", sale(), FIVE_DAYS_LATER],
+    ["troca em que a Ana já enviou", trade("SHIPPED"), ONE_MS_LATE],
+    ["troca em que a remessa da Ana já chegou", trade("RECEIVED"), ONE_MS_LATE],
+    [
+      "venda já em trânsito",
+      sale({ status: "IN_TRANSIT", shipments: [remessa(bia, ana, ["c1"], "SHIPPED")] }),
+      ONE_MS_LATE,
+    ],
+    ["negócio concluído", sale({ status: "COMPLETED" }), ONE_MS_LATE],
+    ["negócio já cancelado", sale({ status: "CANCELLED" }), ONE_MS_LATE],
+  ])("não cancela: %s", (_case, deal, now) => {
+    expect(planExpiry(deal, now)).toBeNull();
   });
 });
