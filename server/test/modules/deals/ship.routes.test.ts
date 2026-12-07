@@ -5,12 +5,13 @@ import { createApp } from "../../../src/app";
 import { ShirtModel } from "../../../src/modules/catalog/shirt.model";
 import { openDeal } from "../../../src/modules/deals";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 
 const app = createApp();
 const newId = () => new Types.ObjectId().toHexString();
 
 async function loggedIn(name: string) {
-  const user = { name, email: `${name.toLowerCase()}@email.com`, password: "senha-forte-123" };
+  const user = { name, email: `${name.toLowerCase()}@email.com`, password: "senha-forte-123", address: anAddress };
   const { body } = await request(app).post("/auth/register").send(user).expect(201);
   const agent = request.agent(app);
   await agent.post("/auth/login").send({ email: user.email, password: user.password }).expect(200);

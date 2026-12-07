@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DealModel } from "../../../src/modules/deals/deal.model";
 import { DealRepository } from "../../../src/modules/deals/deal.repository";
 import type { DealHistoryEntry, NewDeal } from "../../../src/modules/deals/deal.types";
-import type { ReceiptUpdate, ShipmentUpdate } from "../../../src/modules/deals/deals.rules";
+import type { DealCancellation, ReceiptUpdate, ShipmentUpdate } from "../../../src/modules/deals/deals.rules";
 import { useTestDatabase } from "../../helpers/database";
 
 const repository = new DealRepository();
@@ -285,6 +285,47 @@ describe("DealRepository", () => {
       expect(written).toHaveLength(1);
       const stored = await repository.findById(deal.id);
       expect(stored?.shipments.filter((shipment) => shipment.status === "RECEIVED")).toHaveLength(1);
+    });
+  });
+  describe("markCancelled", () => {
+    const CANCELLED_AT = new Date("2026-12-01T12:00:01Z");
+    const cancellation = (refundHoldId?: string): DealCancellation => ({
+      statusChange: { status: "CANCELLED", at: CANCELLED_AT },
+      releaseShirtIds: [],
+      ...(refundHoldId ? { refundHoldId } : {}),
+    });
+
+    it("cancela, tira dos ativos, marca o pagamento como devolvido, registra no histórico e sobe a versão", async () => {
+      const deal = await repository.create(aPurchase());
+
+      const updated = await repository.markCancelled(deal.id, 0, cancellation(deal.payment!.holdId));
+
+      expect(updated).toMatchObject({
+        status: "CANCELLED",
+        active: false,
+        payment: { status: "REFUNDED" },
+        version: 1,
+      });
+      expect(updated!.history).toEqual([...deal.history, { status: "CANCELLED", at: CANCELLED_AT }]);
+    });
+
+    it("troca, sem pagamento, continua sem pagamento", async () => {
+      const deal = await repository.create(aPurchase({ payment: undefined }));
+
+      const updated = await repository.markCancelled(deal.id, 0, cancellation());
+
+      expect(updated).toMatchObject({ status: "CANCELLED", active: false });
+      expect(updated!.payment).toBeUndefined();
+    });
+
+    it("com a versão desatualizada, devolve null e não grava nada", async () => {
+      const deal = await repository.create(aPurchase());
+      await repository.markCancelled(deal.id, 0, cancellation(deal.payment!.holdId));
+      const cancelled = await repository.findById(deal.id);
+
+      expect(await repository.markCancelled(deal.id, 0, cancellation(deal.payment!.holdId))).toBeNull();
+
+      expect(await repository.findById(deal.id)).toEqual(cancelled);
     });
   });
 });

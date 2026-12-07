@@ -200,6 +200,37 @@ function completionOf(deal: DealFacts): DealCompletion {
   return deal.payment ? { settleHoldId: deal.payment.holdId, transfers } : { transfers };
 }
 
+export type ExpiryFacts = Pick<Deal, "status" | "shipments" | "shipBy" | "payment" | "shirtIds">;
+
+// o que muda quando o negócio é cancelado
+export interface DealCancellation {
+  statusChange: DealHistoryEntry;
+  refundHoldId?: string; // escrow volta para quem pagou
+  releaseShirtIds: string[]; // camisas voltam a ficar livres com quem já era dono
+}
+
+// RN-12. Passou o prazo de envio e ninguém enviou nada, o negócio é cancelado, o escrow volta para quem pagou e as
+// camisas ficam livres. Se numa troca uma das remessas já saiu, o negócio fica como está (é caso de disputa).
+// null quando não há nada a cancelar
+export function planExpiry(deal: ExpiryFacts, now: Date): DealCancellation | null {
+  if (deal.status !== "AWAITING_SHIPMENT") return null;
+
+  if (now.getTime() <= deal.shipBy.getTime()) return null;
+
+  if (deal.shipments.some((shipment) => shipment.status !== "PENDING")) return null;
+
+  return cancellationOf(deal, now);
+}
+
+function cancellationOf(deal: Pick<Deal, "payment" | "shirtIds">, now: Date): DealCancellation {
+  const statusChange: DealHistoryEntry = { status: "CANCELLED", at: now };
+  const releaseShirtIds = [...deal.shirtIds];
+
+  return deal.payment
+    ? { statusChange, refundHoldId: deal.payment.holdId, releaseShirtIds }
+    : { statusChange, releaseShirtIds };
+}
+
 // RN-11. Só as partes veem o negócio, para quem é de fora, ele não existe
 export function assertCanView(deal: Pick<Deal, "id" | "partyIds">, userId: string): void {
   if (!deal.partyIds.includes(userId)) {

@@ -2,13 +2,14 @@ import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../../src/app";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 import { aSaleListing, aShirt, aWallet, balanceOf } from "../../helpers/marketplace";
 
 const app = createApp();
 
 // cadastra, faz login e devolve um agent que guarda o cookie, como um navegador
 async function loggedIn(name: string) {
-  const user = { name, email: `${name.toLowerCase()}@email.com`, password: "senha-forte-123" };
+  const user = { name, email: `${name.toLowerCase()}@email.com`, password: "senha-forte-123", address: anAddress };
   const { body } = await request(app).post("/auth/register").send(user).expect(201);
   const agent = request.agent(app);
   await agent.post("/auth/login").send({ email: user.email, password: user.password }).expect(200);
