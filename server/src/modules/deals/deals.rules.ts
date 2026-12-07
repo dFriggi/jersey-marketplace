@@ -334,6 +334,15 @@ export function planResolution(
   };
 }
 
+// RN-16. Quem envia vê o endereço de quem recebe a sua remessa, só enquanto o negócio não foi concluído nem cancelado.
+// Devolve de quem é esse endereço, ou null quando quem vê não tem endereço para ver
+export function addressShownTo(deal: Pick<Deal, "status" | "shipments">, viewerId: string): string | null {
+  if (CLOSED_STATUSES.includes(deal.status)) return null;
+
+  const own = deal.shipments.find((shipment) => shipment.fromUserId === viewerId);
+  return own ? own.toUserId : null;
+}
+
 // RN-11. Só as partes veem o negócio, para quem é de fora, ele não existe
 export function assertCanView(deal: Pick<Deal, "id" | "partyIds">, userId: string): void {
   if (!deal.partyIds.includes(userId)) {

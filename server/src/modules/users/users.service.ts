@@ -52,3 +52,10 @@ export async function getUser(userId: string): Promise<PublicUser> {
 
   return { id, name, reputationScore };
 }
+
+// o endereço de entrega, que o deals mostra só para quem envia a remessa (RN-16). Ao erro, user_not_found (404)
+export async function getShippingAddress(userId: string): Promise<Address> {
+  const { address } = await users.findByIdOrFail(userId);
+
+  return address;
+}

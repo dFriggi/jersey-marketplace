@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Shipment, ShipmentStatus } from "./deal.types";
+import type { DealStatus, Shipment, ShipmentStatus } from "./deal.types";
 import {
+  addressShownTo,
   assertCanView,
   planDeal,
   MISSED_DEADLINE_REASON,
@@ -589,5 +590,39 @@ describe("planResolution, decisão do mediador (RN-14)", () => {
     ],
   ])("recusa %s", (_case, deal, mediatorId, outcome, kind, code) => {
     expect(() => planResolution(deal, mediatorId, outcome, WHY, NOW)).toThrow(expect.objectContaining({ kind, code }));
+  });
+});
+
+describe("addressShownTo, endereço de entrega para quem envia (RN-16)", () => {
+  const remessa = (fromUserId: string, toUserId: string): Shipment => ({
+    fromUserId,
+    toUserId,
+    items: [copyOf("c1")],
+    status: "PENDING",
+  });
+  const sale = (status: DealStatus = "AWAITING_SHIPMENT") => ({ status, shipments: [remessa(bia, ana)] });
+  const trade = { status: "AWAITING_SHIPMENT" as const, shipments: [remessa(ana, bia), remessa(bia, ana)] };
+
+  it("a vendedora vê o endereço do comprador", () => {
+    expect(addressShownTo(sale(), bia)).toBe(ana);
+  });
+
+  it("o comprador, que não envia nada, não vê endereço", () => {
+    expect(addressShownTo(sale(), ana)).toBeNull();
+  });
+
+  it.each([
+    [ana, bia],
+    [bia, ana],
+  ])("na troca, %s vê o endereço de %s", (viewer, recipient) => {
+    expect(addressShownTo(trade, viewer)).toBe(recipient);
+  });
+
+  it.each<DealStatus>(["AWAITING_SHIPMENT", "IN_TRANSIT", "DISPUTED"])("com o negócio %s, continua vendo", (status) => {
+    expect(addressShownTo(sale(status), bia)).toBe(ana);
+  });
+
+  it.each<DealStatus>(["COMPLETED", "CANCELLED"])("com o negócio %s, ninguém vê mais", (status) => {
+    expect(addressShownTo(sale(status), bia)).toBeNull();
   });
 });
