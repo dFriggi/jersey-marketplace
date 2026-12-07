@@ -4,13 +4,14 @@ import { createApp } from "../../../src/app";
 import { UserModel } from "../../../src/modules/users/user.model";
 import { useTestDatabase } from "../../helpers/database";
 import { newUserId } from "../../helpers/marketplace";
+import { anAddress } from "../../helpers/users";
 
 const app = createApp();
 const REASON = "Chegou a camisa de outro time";
 const WHY = "A vendedora não mandou foto da postagem";
 
 async function loggedIn(name: string, { mediator = false } = {}) {
-  const user = { name, email: `${name.toLowerCase()}@email.com`, password: "senha-forte-123" };
+  const user = { name, email: `${name.toLowerCase()}@email.com`, password: "senha-forte-123", address: anAddress };
   const { body } = await request(app).post("/auth/register").send(user).expect(201);
   if (mediator) await UserModel.updateOne({ _id: body.id }, { roles: ["USER", "MEDIATOR"] });
   const agent = request.agent(app);
