@@ -28,7 +28,7 @@ const ListQuerySchema = z.object({
 });
 
 // o que o cliente vê de um negócio
-function toView(deal: Deal) {
+function toView<T extends Pick<Deal, "version" | "active">>(deal: T) {
   const { version: _version, active: _active, ...view } = deal;
   return view;
 }

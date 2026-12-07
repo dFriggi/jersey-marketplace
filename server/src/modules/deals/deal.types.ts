@@ -1,3 +1,5 @@
+import type { Address } from "../users";
+
 // AWAITING_SHIPMENT -> IN_TRANSIT -> COMPLETED; CANCELLED se o prazo de envio vencer.
 // DISPUTED congela o negócio até o mediador concluir ou cancelar.
 // Enquanto não conclui, cancela nem entra em disputa, o status é calculado pelas remessas
@@ -28,7 +30,7 @@ export interface Shipment {
   toUserId: string;
   items: ShipmentItem[];
   status: ShipmentStatus;
-  // sem endereço no MVP: a remessa guarda só o código de rastreio
+  // o endereço não é gravado aqui: o detalhe do negócio busca o atual no users (RN-16)
   trackingCode?: string;
   shippedAt?: Date;
   receivedAt?: Date;
@@ -81,6 +83,11 @@ export interface Deal {
   history: DealHistoryEntry[];
   version: number;
   createdAt: Date;
+}
+
+// o negócio como uma das partes vê no detalhe: quem envia vê o endereço de entrega na própria remessa (RN-16)
+export interface DealDetail extends Omit<Deal, "shipments"> {
+  shipments: (Shipment & { toAddress?: Address })[];
 }
 
 // o negócio antes de ser gravado

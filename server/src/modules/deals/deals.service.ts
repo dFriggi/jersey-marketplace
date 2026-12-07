@@ -4,10 +4,12 @@ import { DomainError } from "../../core/errors";
 import type { Page } from "../../core/repository/base.repository";
 import { publish } from "../../core/events/publisher";
 import { getShirts, releaseShirts, transferShirt } from "../catalog";
+import { getShippingAddress } from "../users";
 import { release, settle } from "../wallet";
 import { DealRepository } from "./deal.repository";
-import type { Deal, DisputeOutcome } from "./deal.types";
+import type { Deal, DealDetail, DisputeOutcome } from "./deal.types";
 import {
+  addressShownTo,
   assertCanView,
   autoConfirmCutoff,
   planAutoReceipt,
@@ -194,10 +196,19 @@ export async function listDeals(userId: string, query: { page: number; pageSize:
   return deals.paginateFor(userId, { page: query.page, size: query.pageSize });
 }
 
-// RN-11 um negócio, só para quem participa dele
-export async function getDeal(input: { dealId: string; userId: string }): Promise<Deal> {
+// RN-11 um negócio, só para quem participa dele. RN-16 quem envia vê o endereço de quem recebe
+export async function getDeal(input: { dealId: string; userId: string }): Promise<DealDetail> {
   const deal = await deals.findByIdOrFail(input.dealId);
   assertCanView(deal, input.userId);
 
-  return deal;
+  const recipientId = addressShownTo(deal, input.userId);
+  if (!recipientId) return deal;
+
+  const toAddress = await getShippingAddress(recipientId);
+  return {
+    ...deal,
+    shipments: deal.shipments.map((shipment) =>
+      shipment.fromUserId === input.userId ? { ...shipment, toAddress } : shipment
+    ),
+  };
 }
