@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
 
 // peças visuais reaproveitadas em todas as telas
 
@@ -35,6 +35,31 @@ export function TextField({
         className={`h-12 rounded-xl border bg-card px-4 text-base outline-none transition-shadow focus:border-brand focus:ring-4 focus:ring-brand-soft ${error ? "border-danger" : "border-line"}`}
         {...props}
       />
+      {error && <span className="text-sm text-danger">{error}</span>}
+    </label>
+  );
+}
+
+export function SelectField({
+  label,
+  error,
+  options,
+  ...props
+}: SelectHTMLAttributes<HTMLSelectElement> & { label: string; error?: string; options: readonly string[] }) {
+  return (
+    <label className="flex flex-col gap-2">
+      <span className="text-sm font-medium text-graphite">{label}</span>
+      <select
+        className={`h-12 rounded-xl border bg-card px-4 text-base outline-none transition-shadow focus:border-brand focus:ring-4 focus:ring-brand-soft ${error ? "border-danger" : "border-line"}`}
+        {...props}
+      >
+        <option value="">Selecione</option>
+        {options.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
       {error && <span className="text-sm text-danger">{error}</span>}
     </label>
   );
