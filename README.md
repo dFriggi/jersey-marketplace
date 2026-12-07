@@ -41,20 +41,20 @@ Os dados do banco ficam em `server/.data/mongo` e sobrevivem entre execuções. 
 
 O `npm run seed` cria estes usuários. Todos entram com a senha **`jersey-demo-123`**.
 
-| E-mail                 | Quem é          | O que já tem                                                      |
-| ---------------------- | --------------- | ----------------------------------------------------------------- |
-| `mediador@jersey.test` | Mediação Jersey | Papel de mediador: vê e decide as disputas                        |
-| `ana@jersey.test`      | Ana Souza (SP)  | R$ 650 de saldo, um Flamengo a caminho e uma proposta de troca    |
-| `bia@jersey.test`      | Bia Lima (RJ)   | Enviou duas camisas: uma está a caminho e a outra está em disputa |
-| `caio@jersey.test`     | Caio Rocha (MG) | Abriu a disputa do Fluminense e recebeu uma proposta de compra    |
-| `duda@jersey.test`     | Duda Alves (RS) | Camisas à venda e R$ 280 reservados numa proposta pelo Atlético   |
+| E-mail                 | Quem é                | O que já tem                                                      |
+| ---------------------- | --------------------- | ----------------------------------------------------------------- |
+| `mediador@jersey.test` | Mediação Jersey       | Papel de mediador: vê e decide as disputas                        |
+| `joao@jersey.test`     | João Pedro Costa (SP) | R$ 650 de saldo, um Flamengo a caminho e uma proposta de troca    |
+| `davi@jersey.test`     | Davi Friggi (RJ)      | Enviou duas camisas: uma está a caminho e a outra está em disputa |
+| `kaio@jersey.test`     | Kaio Fernandes (MG)   | Abriu a disputa do Fluminense e recebeu uma proposta de compra    |
+| `henrique@jersey.test` | Henrique Bloch (RS)   | Camisas à venda e R$ 280 reservados numa proposta pelo Atlético   |
 
 O seed deixa pronto um caso de cada etapa:
 
 - **Vitrine:** camisas à venda (`GET /listings`) e abertas para troca (`GET /shirts`).
-- **Proposta pendente:** a troca do Caio (Cruzeiro) pelo Corinthians da Ana e a compra da Duda pelo Atlético do Caio.
-- **Negócio a caminho:** a Bia enviou o Flamengo, e a Ana pode confirmar o recebimento ou relatar um problema.
-- **Disputa:** o Caio relatou um problema com o Fluminense, e o mediador decide entre concluir e cancelar.
+- **Proposta pendente:** a troca do Kaio (Cruzeiro) pelo Corinthians do João e a compra do Henrique pelo Atlético do Kaio.
+- **Negócio a caminho:** o Davi enviou o Flamengo, e o João pode confirmar o recebimento ou relatar um problema.
+- **Disputa:** o Kaio relatou um problema com o Fluminense, e o mediador decide entre concluir e cancelar.
 
 ## Comandos
 

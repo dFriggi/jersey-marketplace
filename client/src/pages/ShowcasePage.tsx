@@ -2,10 +2,13 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api/client";
 import type { Page, ShowcaseItem } from "../api/types";
+import { Link } from "react-router";
+import { ShirtImage } from "../components/ShirtImage";
 import { Button, ErrorBox, TextField } from "../components/ui";
+import { UserName } from "../components/UserName";
 import { formatCents } from "../lib/money";
 
-const PAGE_SIZE = 12;
+const PAGE_SIZE = 16;
 
 function showcaseUrl(team: string, size: string, page: number) {
   const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
@@ -38,9 +41,19 @@ export function ShowcasePage() {
 
   return (
     <section className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-4xl font-semibold tracking-tight text-graphite">Vitrine</h1>
-        <p className="mt-1 text-lg text-muted">Camisas à venda agora.</p>
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand-dark via-brand to-[#5b95f5] px-8 py-10 text-white shadow-lg">
+        <div className="relative z-10 max-w-xl">
+          <p className="text-sm font-semibold uppercase tracking-widest text-white/70">Vitrine</p>
+          <h1 className="mt-2 text-4xl font-semibold tracking-tight">A camisa que faltava na sua coleção</h1>
+          <p className="mt-3 text-lg text-white/85">
+            Compre de outros colecionadores. O seu dinheiro fica guardado até a camisa chegar.
+          </p>
+        </div>
+        <img
+          src="/jersey-mark.png"
+          alt=""
+          className="pointer-events-none absolute -right-6 -bottom-8 w-72 opacity-15 brightness-0 invert"
+        />
       </div>
 
       <form
@@ -73,7 +86,7 @@ export function ShowcasePage() {
       )}
 
       {showcase.data && showcase.data.docs.length > 0 && (
-        <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
           {showcase.data.docs.map((item) => (
             <li key={item.id}>
               <ShirtCard item={item} />
@@ -100,26 +113,31 @@ export function ShowcasePage() {
 }
 
 function ShirtCard({ item }: { item: ShowcaseItem }) {
-  const photo = item.photos[0];
-
   return (
-    <article className="overflow-hidden rounded-2xl border border-line bg-card shadow-sm transition-shadow hover:shadow-md">
-      <div className="flex aspect-[4/3] items-center justify-center bg-surface">
-        {photo ? (
-          <img src={photo} alt={`${item.team} ${item.season}`} className="h-full w-full object-cover" />
-        ) : (
-          <img src="/jersey-mark.png" alt="" className="w-1/3 opacity-20" />
-        )}
+    <Link
+      to={`/camisas/${item.shirtId}`}
+      className="group block overflow-hidden rounded-2xl border border-line bg-card shadow-sm transition-all hover:-translate-y-0.5 hover:border-brand/40 hover:shadow-lg"
+    >
+      <div className="relative">
+        <ShirtImage photos={item.photos} team={item.team} season={item.season} className="aspect-square" />
+        <span className="absolute left-3 top-3 rounded-full bg-card/90 px-3 py-1 text-xs font-semibold text-graphite shadow-sm">
+          Tam. {item.size}
+        </span>
       </div>
-      <div className="flex flex-col gap-1 p-5">
-        <h2 className="text-lg font-semibold text-graphite">
+      <div className="flex flex-col gap-1 border-t border-line p-5">
+        <h2 className="text-lg font-semibold text-graphite group-hover:text-brand">
           {item.team} {item.season}
         </h2>
-        <p className="text-sm text-muted">
-          Tamanho {item.size} · {item.condition}
-        </p>
-        <p className="mt-3 text-2xl font-semibold text-brand">{formatCents(item.priceCents)}</p>
+        <p className="text-sm text-muted">{item.condition}</p>
+        <div className="mt-3 flex items-end justify-between gap-3">
+          <p className="text-2xl font-semibold text-brand">{formatCents(item.priceCents)}</p>
+          <p className="text-right text-xs text-muted">
+            vendida por
+            <br />
+            <UserName userId={item.sellerId} className="text-sm" link={false} />
+          </p>
+        </div>
       </div>
-    </article>
+    </Link>
   );
 }

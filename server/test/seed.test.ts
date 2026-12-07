@@ -32,15 +32,15 @@ describe("seed de demonstração", () => {
     const { body } = await mediator.get("/admin/disputes").expect(200);
     expect(body.docs.map((deal: { id: string }) => deal.id)).toEqual([disputedDealId]);
 
-    const ana = await loginAs(DEMO_USERS.ana.email);
-    await ana.get("/admin/disputes").expect(403);
+    const joao = await loginAs(DEMO_USERS.joao.email);
+    await joao.get("/admin/disputes").expect(403);
   });
 
   it("deixa um negócio em trânsito, uma disputa e duas propostas esperando resposta", async () => {
     const { userIds, inTransitDealId, disputedDealId } = await seedDemo();
 
-    const bia = await listDeals(userIds.bia, { page: 1, pageSize: 10 });
-    const statusById = Object.fromEntries(bia.docs.map((deal) => [deal.id, deal.status]));
+    const davi = await listDeals(userIds.davi, { page: 1, pageSize: 10 });
+    const statusById = Object.fromEntries(davi.docs.map((deal) => [deal.id, deal.status]));
     expect(statusById).toEqual({ [inTransitDealId]: "IN_TRANSIT", [disputedDealId]: "DISPUTED" });
 
     const pending = await ProposalModel.find({ status: "PENDING" }).lean();
@@ -50,8 +50,8 @@ describe("seed de demonstração", () => {
   it("os saldos batem com os depósitos menos o que ficou preso nas compras", async () => {
     const { userIds } = await seedDemo();
 
-    expect(await getBalance(userIds.ana)).toEqual({ availableCents: 65_000, heldCents: 0 });
-    expect(await getBalance(userIds.caio)).toEqual({ availableCents: 18_000, heldCents: 0 });
-    expect(await getBalance(userIds.duda)).toEqual({ availableCents: 12_000, heldCents: 28_000 });
+    expect(await getBalance(userIds.joao)).toEqual({ availableCents: 65_000, heldCents: 0 });
+    expect(await getBalance(userIds.kaio)).toEqual({ availableCents: 18_000, heldCents: 0 });
+    expect(await getBalance(userIds.henrique)).toEqual({ availableCents: 12_000, heldCents: 28_000 });
   });
 });
