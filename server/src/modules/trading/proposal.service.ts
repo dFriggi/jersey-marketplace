@@ -13,6 +13,8 @@ import {
   decideCreatePurchase,
   decideCreateTrade,
   decideDecline,
+  decideExpire,
+  decideSupersede,
   type CloseDecision,
   type NewProposal,
 } from "./proposal.rules";
@@ -90,6 +92,34 @@ export function cancelProposal(proposalId: string, actorId: string): Promise<Pro
   return closeProposal(proposalId, (proposal) => decideCancel(proposal, actorId));
 }
 
+// job: vence as propostas PENDING com prazo passado (RN-T11) e devolve o saldo retido (RN-T16).
+// Uma transação por proposta: se uma falhar, ela fica registrada no log e as outras seguem. Devolve quantas expirou.
+export async function expireProposals(limit = 100): Promise<number> {
+  const now = clock.now();
+  const due = await proposals.findExpired(now, limit);
+  let expired = 0;
+
+  for (const proposal of due) {
+    const decision = decideExpire(proposal, now);
+    if (decision.type === "Keep") continue;
+
+    try {
+      const closed = await runInTransaction(async () => {
+        // compare-and-set: se um aceite ou cancelamento chegou antes, esta proposta só é pulada
+        const done = await proposals.close(proposal, decision.status, now);
+        if (done && decision.releaseHoldId) await wallet.release(decision.releaseHoldId);
+        return done !== null;
+      });
+
+      if (closed) expired++;
+    } catch (error) {
+      console.error(`Falha ao expirar a proposta ${proposal.id}:`, error);
+    }
+  }
+
+  return expired;
+}
+
 export function listProposals(
   userId: string,
   query: { box: ProposalBox; page: number; pageSize: number }
@@ -129,7 +159,25 @@ async function acceptLoaded(proposal: Proposal, actorId: string): Promise<Propos
   const accepted = await proposals.accept(proposal, dealId, clock.now());
   if (!accepted) throw proposalError("proposal_not_pending", { proposalId: proposal.id });
 
+  await closeCompeting(
+    proposal.id,
+    decision.reservations.map((reservation) => reservation.shirtId)
+  );
+
   return accepted;
+}
+
+// RN-T19: encerra as outras propostas pendentes com as camisas que acabaram de ser reservadas e devolve o saldo
+// retido delas. Roda na transação do aceite, ou o aceite e os encerramentos acontecem juntos, ou nada acontece
+async function closeCompeting(acceptedId: string, shirtIds: string[]): Promise<void> {
+  const competing = await proposals.findPendingInvolving(shirtIds, acceptedId);
+
+  for (const other of competing) {
+    const decision = decideSupersede(other);
+
+    const closed = await proposals.close(other, decision.status, clock.now());
+    if (closed && decision.releaseHoldId) await wallet.release(decision.releaseHoldId);
+  }
 }
 
 // fecha a proposta e devolve o saldo retido, na mesma transação

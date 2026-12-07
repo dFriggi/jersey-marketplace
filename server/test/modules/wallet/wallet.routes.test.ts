@@ -7,10 +7,11 @@ import { hold } from "../../../src/modules/wallet";
 import { AccountModel } from "../../../src/modules/wallet/account.model";
 import { LedgerEntryModel } from "../../../src/modules/wallet/ledger-entry.model";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 
 const app = createApp();
-const ana = { name: "Ana", email: "ana@email.com", password: "senha-forte-123" };
-const bia = { name: "Bia", email: "bia@email.com", password: "senha-forte-456" };
+const ana = { name: "Ana", email: "ana@email.com", password: "senha-forte-123", address: anAddress };
+const bia = { name: "Bia", email: "bia@email.com", password: "senha-forte-456", address: anAddress };
 
 // cadastra, faz login e devolve um agent que guarda o cookie, como um navegador
 async function loggedIn(user = ana) {

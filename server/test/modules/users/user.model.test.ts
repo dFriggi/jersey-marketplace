@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { UserModel } from "../../../src/modules/users/user.model";
 import { useTestDatabase } from "../../helpers/database";
+import { anAddress } from "../../helpers/users";
 
 function aUser(overrides: Record<string, unknown> = {}) {
-  return { name: "Ana", email: "ana@email.com", passwordHash: "hash", ...overrides };
+  return { name: "Ana", email: "ana@email.com", passwordHash: "hash", address: anAddress, ...overrides };
 }
 
 describe("model de users", () => {
@@ -48,6 +49,10 @@ describe("model de users", () => {
     ["sem email", { email: undefined }],
     ["sem passwordHash", { passwordHash: undefined }],
     ["papel fora da lista", { roles: ["ADMIN"] }],
+    ["sem endereço", { address: undefined }],
+    ["CEP fora do formato", { address: { ...anAddress, zipCode: "01310-100" } }],
+    ["UF fora da lista", { address: { ...anAddress, state: "XX" } }],
+    ["endereço sem cidade", { address: { ...anAddress, city: undefined } }],
   ])("recusa %s", async (_case, overrides) => {
     await expect(UserModel.create(aUser(overrides))).rejects.toMatchObject({ name: "ValidationError" });
   });

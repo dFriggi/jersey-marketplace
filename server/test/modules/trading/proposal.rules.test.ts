@@ -8,6 +8,7 @@ import {
   decideCreateTrade,
   decideDecline,
   decideExpire,
+  decideSupersede,
   PROPOSAL_TTL_MS,
   type ShirtFacts,
 } from "../../../src/modules/trading/proposal.rules";
@@ -222,4 +223,21 @@ describe("recusar, cancelar e expirar", () => {
   ])("mantém a proposta %s", (_case, proposal) => {
     expect(decideExpire(proposal, now)).toEqual({ type: "Keep" });
   });
+});
+
+describe("RN-T19. Encerrar as concorrentes de uma proposta aceita", () => {
+  it("compra concorrente fica SUPERSEDED e a retenção é devolvida", () => {
+    expect(decideSupersede(purchase)).toEqual({ type: "Close", status: "SUPERSEDED", releaseHoldId: "h1" });
+  });
+
+  it("troca concorrente fica SUPERSEDED, sem retenção para devolver", () => {
+    expect(decideSupersede(aProposal())).toEqual({ type: "Close", status: "SUPERSEDED" });
+  });
+
+  it.each(["ACCEPTED", "DECLINED", "CANCELLED", "EXPIRED", "SUPERSEDED"] as const)(
+    "RN-T13: proposta %s não muda mais",
+    (status) => {
+      expectRejected(() => decideSupersede(aProposal({ status })), "proposal_not_pending");
+    }
+  );
 });

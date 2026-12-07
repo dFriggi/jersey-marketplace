@@ -36,3 +36,14 @@ export function currentUser(req: Request): AuthUser {
 
   return req.user;
 }
+
+// depois do requireAuth
+export function requireRole(role: string) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!currentUser(req).roles.includes(role)) {
+      throw new DomainError("forbidden", "missing_role", "Você não tem permissão para esta ação", { role });
+    }
+
+    next();
+  };
+}
