@@ -19,6 +19,14 @@ export class AccountRepository extends BaseRepository<AccountDoc, Account> {
     };
   }
 
+  // a carteira do usuário, ou null se ele ainda não tem
+  async findByUserId(userId: string): Promise<Account | null> {
+    if (!Types.ObjectId.isValid(userId)) return null;
+
+    const [account] = await this.list({ userId: new Types.ObjectId(userId) }, { limit: 1 });
+    return account ?? null;
+  }
+
   // disponível -> retido; null quando o disponível não cobre o valor ou a carteira não existe
   async moveAvailableToHeld(userId: string, amountCents: number): Promise<Account | null> {
     if (!Types.ObjectId.isValid(userId)) return null;

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Shipment, ShipmentStatus } from "./deal.types";
 import {
+  assertCanView,
   planDeal,
+  planReceipt,
   planShipment,
   statusFromShipments,
   type DealFacts,
@@ -242,5 +244,115 @@ describe("planShipment, envio de uma remessa (RN-08)", () => {
     ["1 ms depois do prazo", sale(), bia, ONE_MS_LATE, "business_rule", "shipping_deadline_passed"],
   ])("recusa %s", (_case, deal, userId, now, kind, code) => {
     expect(() => planShipment(deal, userId, "BR123", now)).toThrow(expect.objectContaining({ kind, code }));
+  });
+});
+
+describe("planReceipt. Recebimento e conclusão , RN-09 e RN-10", () => {
+  const remessa = (fromUserId: string, toUserId: string, shirtIds: string[], status: ShipmentStatus): Shipment => ({
+    fromUserId,
+    toUserId,
+    items: shirtIds.map(copyOf),
+    status,
+  });
+  const payment = { payerId: ana, payeeId: bia, amountCents: 35000, holdId: "hold-1", status: "IN_ESCROW" as const };
+
+  const sale = (overrides: Partial<DealFacts> = {}): DealFacts => ({
+    status: "IN_TRANSIT",
+    partyIds: [bia, ana],
+    shipments: [remessa(bia, ana, ["c1"], "SHIPPED")],
+    shipBy: FIVE_DAYS_LATER,
+    payment,
+    ...overrides,
+  });
+
+  const trade = (status: DealFacts["status"], anaSends: ShipmentStatus, biaSends: ShipmentStatus): DealFacts => ({
+    status,
+    partyIds: [ana, bia],
+    shipments: [remessa(ana, bia, ["c1"], anaSends), remessa(bia, ana, ["c2", "c3"], biaSends)],
+    shipBy: FIVE_DAYS_LATER,
+  });
+
+  it("o comprador confirma e o negócio conclui, liquidando o pagamento e passando a camisa", () => {
+    expect(planReceipt(sale(), ana, NOW)).toEqual({
+      index: 0,
+      receivedAt: NOW,
+      statusChange: { status: "COMPLETED", at: NOW },
+      completion: { settleHoldId: "hold-1", transfers: [{ shirtId: "c1", toUserId: ana, via: "PURCHASE" }] },
+    });
+  });
+
+  it("a primeira remessa chega e o negócio continua, sem conclusão", () => {
+    const update = planReceipt(trade("IN_TRANSIT", "SHIPPED", "SHIPPED"), bia, NOW);
+
+    expect(update).toEqual({ index: 0, receivedAt: NOW });
+    expect(update).not.toHaveProperty("statusChange");
+    expect(update).not.toHaveProperty("completion");
+  });
+
+  it("dá para receber antes de enviar a própria remessa", () => {
+    expect(planReceipt(trade("AWAITING_SHIPMENT", "SHIPPED", "PENDING"), bia, NOW)).toEqual({
+      index: 0,
+      receivedAt: NOW,
+    });
+  });
+
+  it("a última remessa conclui, cada camisa vai para quem recebeu e não há pagamento", () => {
+    const update = planReceipt(trade("IN_TRANSIT", "RECEIVED", "SHIPPED"), ana, NOW);
+
+    expect(update).toEqual({
+      index: 1,
+      receivedAt: NOW,
+      statusChange: { status: "COMPLETED", at: NOW },
+      completion: {
+        transfers: [
+          { shirtId: "c1", toUserId: bia, via: "TRADE" },
+          { shirtId: "c2", toUserId: ana, via: "TRADE" },
+          { shirtId: "c3", toUserId: ana, via: "TRADE" },
+        ],
+      },
+    });
+    expect(update.completion).not.toHaveProperty("settleHoldId");
+  });
+
+  it.each<[string, DealFacts, string, string, string]>([
+    ["quem não participa", sale(), "carla", "forbidden", "not_deal_party"],
+    [
+      "quem não participa, mesmo com o negócio concluído",
+      sale({ status: "COMPLETED" }),
+      "carla",
+      "forbidden",
+      "not_deal_party",
+    ],
+    ["a vendedora, que não tem o que receber", sale(), bia, "business_rule", "nothing_to_receive"],
+    ["negócio cancelado", sale({ status: "CANCELLED" }), ana, "conflict", "deal_closed"],
+    ["negócio concluído", sale({ status: "COMPLETED" }), ana, "conflict", "deal_closed"],
+    [
+      "remessa que ainda não foi enviada",
+      sale({ status: "AWAITING_SHIPMENT", shipments: [remessa(bia, ana, ["c1"], "PENDING")] }),
+      ana,
+      "conflict",
+      "invalid_transition",
+    ],
+    ["remessa já recebida", trade("IN_TRANSIT", "RECEIVED", "SHIPPED"), bia, "conflict", "invalid_transition"],
+  ])("recusa %s", (_case, deal, userId, kind, code) => {
+    expect(() => planReceipt(deal, userId, NOW)).toThrow(expect.objectContaining({ kind, code }));
+  });
+});
+
+describe("assertCanView, quem vê o negócio (RN-11)", () => {
+  const deal = { id: "negocio-1", partyIds: [ana, bia] };
+
+  it.each([ana, bia])("%s, que é parte, vê", (userId) => {
+    expect(() => assertCanView(deal, userId)).not.toThrow();
+  });
+
+  it("para quem é de fora, o negócio não existe", () => {
+    expect(() => assertCanView(deal, "caio")).toThrow(
+      expect.objectContaining({
+        kind: "not_found",
+        code: "deal_not_found",
+        message: "Registro negocio-1 não encontrado",
+      })
+    );
   });
 });

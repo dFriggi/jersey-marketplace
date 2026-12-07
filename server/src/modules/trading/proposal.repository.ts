@@ -1,7 +1,7 @@
 import { Types } from "mongoose";
 import { BaseRepository, type DatabaseDoc, type Page, type PageRequest } from "../../core/repository/base.repository";
 import { ProposalModel, type ProposalDoc } from "./proposal.model";
-import type { NewProposal } from "./proposal.rules";
+import type { ClosedStatus, NewProposal } from "./proposal.rules";
 import type { Proposal, ProposalBox } from "./proposal.types";
 
 const toObjectId = (id: string) => new Types.ObjectId(id);
@@ -51,11 +51,30 @@ export class ProposalRepository extends BaseRepository<ProposalDoc, Proposal> {
   }
 
   // compare-and-set: só fecha se a proposta ainda estiver PENDING na versão lida; null quando perdeu a corrida
-  close(proposal: Proposal, status: "DECLINED" | "CANCELLED" | "EXPIRED", closedAt: Date): Promise<Proposal | null> {
+  close(proposal: Proposal, status: ClosedStatus, closedAt: Date): Promise<Proposal | null> {
     return this.compareAndSet(
       { _id: toObjectId(proposal.id), status: "PENDING", version: proposal.version },
       { $set: { status, closedAt }, $inc: { version: 1 } }
     );
+  }
+
+  // compare-and-set: PENDING -> ACCEPTED com o negócio aberto; null quando outra ação chegou antes
+  accept(proposal: Proposal, dealId: string, closedAt: Date): Promise<Proposal | null> {
+    return this.compareAndSet(
+      { _id: toObjectId(proposal.id), status: "PENDING", version: proposal.version },
+      { $set: { status: "ACCEPTED", dealId: toObjectId(dealId), closedAt }, $inc: { version: 1 } }
+    );
+  }
+
+  // RN-T19. As outras propostas pendentes que pedem ou oferecem alguma destas camisas
+  findPendingInvolving(shirtIds: readonly string[], exceptProposalId: string): Promise<Proposal[]> {
+    const ids = shirtIds.map(toObjectId);
+
+    return this.list({
+      _id: { $ne: toObjectId(exceptProposalId) },
+      status: "PENDING",
+      $or: [{ offeredShirtIds: { $in: ids } }, { requestedShirtIds: { $in: ids } }],
+    });
   }
 
   // propostas PENDING já vencidas, as mais antigas primeiro (usa o índice status + expiresAt)

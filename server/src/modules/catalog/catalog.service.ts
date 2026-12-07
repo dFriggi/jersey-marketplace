@@ -2,8 +2,24 @@ import { clock } from "../../core/clock";
 import { runInTransaction } from "../../core/database/transaction";
 import { DomainError, invalidTransition } from "../../core/errors";
 import type { Page } from "../../core/repository/base.repository";
-import { decideTransfer, type TransferInput } from "./catalog.rules";
-import type { ActiveSaleListing, ShirtSummary, ShowcaseItem, ShowcaseQuery } from "./catalog.types";
+import {
+  decideListing,
+  decideOpenToTrade,
+  decideTransfer,
+  decideWithdraw,
+  newShirt,
+  type TransferInput,
+} from "./catalog.rules";
+import type {
+  ActiveSaleListing,
+  Listing,
+  NewShirtInput,
+  ShirtDetails,
+  ShirtPage,
+  ShirtSummary,
+  ShowcaseItem,
+  ShowcaseQuery,
+} from "./catalog.types";
 import { ListingRepository } from "./listing.repository";
 import { ShirtRepository } from "./shirt.repository";
 
@@ -122,4 +138,95 @@ export async function listShowcase(query: ShowcaseQuery): Promise<Page<ShowcaseI
   });
 
   return { ...page, docs };
+}
+
+// cadastro de camisa no acervo de quem está logado
+export async function registerShirt(ownerId: string, input: NewShirtInput): Promise<ShirtDetails> {
+  const created = await shirts.create(newShirt(ownerId, input, clock.now()));
+
+  return findShirtOrFail(created.id);
+}
+
+// anúncio de venda de uma camisa do próprio usuário
+export async function createListing(
+  sellerId: string,
+  input: { shirtId: string; priceCents: number }
+): Promise<Listing> {
+  return runInTransaction(async () => {
+    const shirt = await findShirtOrFail(input.shirtId);
+    const openListing = await listings.findOpenByShirt(shirt.id);
+
+    // o índice único parcial em shirtId (open: true) segura dois anúncios criados ao mesmo tempo
+    return listings.create(decideListing({ shirt, openListing, actorId: sellerId, priceCents: input.priceCents }));
+  });
+}
+
+// retirada do anúncio pelo próprio vendedor
+export async function withdrawListing(sellerId: string, listingId: string): Promise<Listing> {
+  return runInTransaction(async () => {
+    const listing = await listings.findById(listingId);
+
+    if (!listing) {
+      throw new DomainError("not_found", "listing_not_found", "Anúncio não encontrado", { listingId });
+    }
+
+    decideWithdraw(listing, sellerId);
+
+    // compare-and-set: se o anúncio foi reservado depois da leitura, a retirada perde
+    const withdrawn = await listings.withdrawIfActive(listing.id, clock.now());
+    if (!withdrawn) throw invalidTransition("listing", listing.status, "WITHDRAWN");
+
+    return withdrawn;
+  });
+}
+
+async function findShirtOrFail(shirtId: string): Promise<ShirtDetails> {
+  const shirt = await shirts.findDetails(shirtId);
+  if (!shirt) throw new DomainError("not_found", "shirt_not_found", "Camisa não encontrada", { ids: [shirtId] });
+
+  return shirt;
+}
+
+// a página da camisa: a camisa, a procedência de donos e os anúncios que ela já teve (pública)
+export async function getShirtPage(shirtId: string): Promise<ShirtPage> {
+  const shirt = await findShirtOrFail(shirtId);
+  const history = await listings.listByShirt(shirt.id);
+
+  return {
+    ...shirt,
+    listings: history.map(({ id, priceCents, status, outcome, createdAt, closedAt }) => ({
+      id,
+      priceCents,
+      status,
+      outcome,
+      createdAt,
+      closedAt,
+    })),
+  };
+}
+
+// o acervo de um usuário (público): todas as camisas dele, em qualquer estado
+export async function listUserShirts(userId: string): Promise<ShirtSummary[]> {
+  return shirts.listByOwner(userId);
+}
+
+// abre ou fecha a camisa para troca
+export async function setOpenToTrade(actorId: string, shirtId: string, openToTrade: boolean): Promise<ShirtDetails> {
+  return runInTransaction(async () => {
+    const shirt = await findShirtOrFail(shirtId);
+    decideOpenToTrade(shirt, actorId);
+
+    // compare-and-set no dono: se a camisa mudou de dono depois da leitura, quem pediu não manda mais nela
+    const updated = await shirts.setOpenToTradeIfOwner(shirt.id, actorId, openToTrade);
+    if (!updated) {
+      throw new DomainError("forbidden", "not_shirt_owner", "Só o dono pode mudar esta camisa", { shirtId: shirt.id });
+    }
+
+    return findShirtOrFail(shirt.id);
+  });
+}
+
+// vitrine de troca ,publica, as camisas livres que o dono abriu para troca, com os filtros
+export async function listTradeShowcase(query: ShowcaseQuery): Promise<Page<ShirtSummary>> {
+  return shirts.paginateOpenToTrade(query, { page: query.page, size: query.pageSize });
 }

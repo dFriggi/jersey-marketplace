@@ -49,9 +49,11 @@ export interface AcceptDecision {
   payment?: { payerId: string; payeeId: string; amountCents: number; holdId: string };
 }
 
+export type ClosedStatus = "DECLINED" | "CANCELLED" | "EXPIRED" | "SUPERSEDED";
+
 export interface CloseDecision {
   type: "Close";
-  status: "DECLINED" | "CANCELLED" | "EXPIRED";
+  status: ClosedStatus;
   releaseHoldId?: string;
 }
 
@@ -199,7 +201,7 @@ export function decideAccept(proposal: Proposal, actorId: string, now: Date): Ac
 }
 
 // RN-T16: encerrar uma proposta devolve o saldo retido, se houver
-function close(status: "DECLINED" | "CANCELLED" | "EXPIRED", proposal: Proposal) {
+function close(status: ClosedStatus, proposal: Proposal) {
   return proposal.holdId
     ? { type: "Close" as const, status, releaseHoldId: proposal.holdId }
     : { type: "Close" as const, status };
@@ -225,4 +227,11 @@ export function decideExpire(proposal: Proposal, now: Date): ExpireDecision {
   if (proposal.status !== "PENDING" || now < proposal.expiresAt) return { type: "Keep" };
 
   return close("EXPIRED", proposal);
+}
+
+// RN-T19: quando uma proposta é aceita, as outras pendentes com alguma das mesmas camisas, pedida ou oferecida,
+// não podem mais acontecer. Elas são encerradas como SUPERSEDED e o saldo retido volta (RN-T16)
+export function decideSupersede(proposal: Proposal): CloseDecision {
+  assertPending(proposal);
+  return close("SUPERSEDED", proposal);
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fixedClock, setClock } from "../../../src/core/clock";
 import { ProposalModel } from "../../../src/modules/trading/proposal.model";
 import { PROPOSAL_TTL_MS } from "../../../src/modules/trading/proposal.rules";
@@ -18,6 +18,7 @@ const statusOf = async (proposalId: string) => (await ProposalModel.findById(pro
 
 describe("expirar propostas", () => {
   useTestDatabase();
+  afterEach(() => vi.restoreAllMocks());
 
   function startClock() {
     const clock = fixedClock("2026-12-02T12:00:00Z");
@@ -112,6 +113,7 @@ describe("expirar propostas", () => {
   });
 
   it("job e cancelamento ao mesmo tempo: só um fecha e o saldo volta uma vez", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const clock = startClock();
     const { buyer, proposal } = await aPurchase();
     clock.advance(PROPOSAL_TTL_MS);
@@ -122,5 +124,23 @@ describe("expirar propostas", () => {
     expect(jobExpired).toBe(cancel.status === "rejected");
     expect(["EXPIRED", "CANCELLED"]).toContain(await statusOf(proposal.id));
     expect(await balanceOf(buyer)).toEqual({ availableCents: 50000, heldCents: 0 });
+    // quem perde a corrida só pula a proposta, sem erro
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("se uma proposta falha, nada dela muda, o erro vai para o log e as outras expiram", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const clock = startClock();
+    const broken = await aPurchase();
+    const ok = await aTrade();
+    // a retenção da compra foi liberada por fora: devolver falha e a transação desfaz o EXPIRED
+    await HoldModel.updateOne({ _id: broken.proposal.holdId }, { status: "RELEASED" });
+    clock.advance(PROPOSAL_TTL_MS);
+
+    await expect(expireProposals()).resolves.toBe(1);
+
+    expect(log).toHaveBeenCalledOnce();
+    expect(await statusOf(broken.proposal.id)).toBe("PENDING");
+    expect(await statusOf(ok.id)).toBe("EXPIRED");
   });
 });
