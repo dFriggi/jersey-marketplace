@@ -1,5 +1,14 @@
 import { DomainError, invalidTransition } from "../../core/errors";
-import type { Deal, DealHistoryEntry, DealStatus, NewDeal, Shipment, ShipmentItem } from "./deal.types";
+import type {
+  Deal,
+  DealHistoryEntry,
+  DealStatus,
+  DisputeOutcome,
+  DisputeResolution,
+  NewDeal,
+  Shipment,
+  ShipmentItem,
+} from "./deal.types";
 
 // RN-07, quem deve enviar tem 5 dias a partir da abertura do negócio
 export const SHIPPING_DEADLINE_MS = 5 * 24 * 60 * 60 * 1000;
@@ -109,15 +118,27 @@ export interface ShipmentUpdate {
 
 const CLOSED_STATUSES: readonly DealStatus[] = ["COMPLETED", "CANCELLED"];
 
-// RN-08. Quem envia marca a própria remessa como enviada, com o código de rastreio, até o fim do prazo
-export function planShipment(deal: DealFacts, userId: string, trackingCode: string, now: Date): ShipmentUpdate {
-  if (!deal.partyIds.includes(userId)) {
-    throw new DomainError("forbidden", "not_deal_party", "Você não participa deste negócio");
-  }
-
+// negócio concluído, cancelado ou em disputa não aceita envio, recebimento nem nova disputa
+function assertOpen(deal: Pick<Deal, "status">): void {
   if (CLOSED_STATUSES.includes(deal.status)) {
     throw new DomainError("conflict", "deal_closed", "O negócio já foi concluído ou cancelado");
   }
+
+  if (deal.status === "DISPUTED") {
+    throw new DomainError("conflict", "deal_disputed", "O negócio está em disputa e só o mediador pode mexer nele");
+  }
+}
+
+function assertParty(deal: Pick<Deal, "partyIds">, userId: string): void {
+  if (!deal.partyIds.includes(userId)) {
+    throw new DomainError("forbidden", "not_deal_party", "Você não participa deste negócio");
+  }
+}
+
+// RN-08. Quem envia marca a própria remessa como enviada, com o código de rastreio, até o fim do prazo
+export function planShipment(deal: DealFacts, userId: string, trackingCode: string, now: Date): ShipmentUpdate {
+  assertParty(deal, userId);
+  assertOpen(deal);
 
   const shipment = deal.shipments.find((candidate) => candidate.fromUserId === userId);
   if (!shipment) {
@@ -162,13 +183,8 @@ export interface ReceiptUpdate {
 
 // RN-09. Quem recebe confirma a chegada da própria remessa. Quando tudo chega, o negócio é concluído
 export function planReceipt(deal: DealFacts, userId: string, now: Date): ReceiptUpdate {
-  if (!deal.partyIds.includes(userId)) {
-    throw new DomainError("forbidden", "not_deal_party", "Você não participa deste negócio");
-  }
-
-  if (CLOSED_STATUSES.includes(deal.status)) {
-    throw new DomainError("conflict", "deal_closed", "O negócio já foi concluído ou cancelado");
-  }
+  assertParty(deal, userId);
+  assertOpen(deal);
 
   const shipment = deal.shipments.find((candidate) => candidate.toUserId === userId);
   if (!shipment) {
@@ -191,13 +207,43 @@ export function planReceipt(deal: DealFacts, userId: string, now: Date): Receipt
 }
 
 // RN-10. Ao concluir, cada camisa vai para quem a recebeu e o pagamento sai do escrow para quem vendeu
-function completionOf(deal: DealFacts): DealCompletion {
+function completionOf(deal: Pick<Deal, "shipments" | "payment">): DealCompletion {
   const via: TransferVia = deal.shipments.length > 1 ? "TRADE" : "PURCHASE";
   const transfers = deal.shipments.flatMap((shipment) =>
     shipment.items.map((item) => ({ shirtId: item.shirtId, toUserId: shipment.toUserId, via }))
   );
 
   return deal.payment ? { settleHoldId: deal.payment.holdId, transfers } : { transfers };
+}
+
+// o que muda quando o negócio entra em disputa. ele congela até o mediador decidir
+export interface DisputeOpening {
+  openedById?: string;
+  reason: string;
+  openedAt: Date;
+  statusChange: DealHistoryEntry;
+}
+
+// RN-13. Quem tem uma remessa a caminho, enviada e ainda não confirmada, pode relatar um problema.
+// O negócio vai para DISPUTED e congela, ninguém envia nem confirma até o mediador decidir
+export function planDispute(deal: DealFacts, userId: string, reason: string, now: Date): DisputeOpening {
+  assertParty(deal, userId);
+  assertOpen(deal);
+
+  const inTransit = deal.shipments.some((shipment) => shipment.toUserId === userId && shipment.status === "SHIPPED");
+  if (!inTransit) {
+    throw new DomainError(
+      "business_rule",
+      "nothing_in_transit",
+      "Só dá para relatar problema de uma remessa enviada a você e ainda não confirmada"
+    );
+  }
+
+  return { openedById: userId, ...disputeOf(reason, now) };
+}
+
+function disputeOf(reason: string, now: Date): Omit<DisputeOpening, "openedById"> {
+  return { reason, openedAt: now, statusChange: { status: "DISPUTED", at: now, note: reason } };
 }
 
 export type ExpiryFacts = Pick<Deal, "status" | "shipments" | "shipBy" | "payment" | "shirtIds">;
@@ -209,26 +255,83 @@ export interface DealCancellation {
   releaseShirtIds: string[]; // camisas voltam a ficar livres com quem já era dono
 }
 
-// RN-12. Passou o prazo de envio e ninguém enviou nada, o negócio é cancelado, o escrow volta para quem pagou e as
-// camisas ficam livres. Se numa troca uma das remessas já saiu, o negócio fica como está (é caso de disputa).
-// null quando não há nada a cancelar
-export function planExpiry(deal: ExpiryFacts, now: Date): DealCancellation | null {
-  if (deal.status !== "AWAITING_SHIPMENT") return null;
+export const MISSED_DEADLINE_REASON = "O prazo de envio acabou e só uma das remessas da troca foi enviada";
 
-  if (now.getTime() <= deal.shipBy.getTime()) return null;
+export type ExpiryDecision =
+  { type: "Keep" } | { type: "Cancel"; cancellation: DealCancellation } | { type: "Dispute"; dispute: DisputeOpening };
 
-  if (deal.shipments.some((shipment) => shipment.status !== "PENDING")) return null;
+// RN-12. Passou o prazo de envio e ninguém enviou nada: o negócio é cancelado, o escrow volta para quem pagou e as
+// camisas ficam livres. Se numa troca só uma das remessas saiu, o negócio vai para a disputa, sem quem a abriu
+export function planExpiry(deal: ExpiryFacts, now: Date): ExpiryDecision {
+  if (deal.status !== "AWAITING_SHIPMENT") return { type: "Keep" };
 
-  return cancellationOf(deal, now);
+  // até o último instante do prazo ainda dá para enviar (RN-08)
+  if (now.getTime() <= deal.shipBy.getTime()) return { type: "Keep" };
+
+  if (deal.shipments.some((shipment) => shipment.status !== "PENDING")) {
+    return { type: "Dispute", dispute: disputeOf(MISSED_DEADLINE_REASON, now) };
+  }
+
+  return { type: "Cancel", cancellation: cancellationOf(deal, { status: "CANCELLED", at: now }) };
 }
 
-function cancellationOf(deal: Pick<Deal, "payment" | "shirtIds">, now: Date): DealCancellation {
-  const statusChange: DealHistoryEntry = { status: "CANCELLED", at: now };
+function cancellationOf(deal: Pick<Deal, "payment" | "shirtIds">, statusChange: DealHistoryEntry): DealCancellation {
   const releaseShirtIds = [...deal.shirtIds];
 
   return deal.payment
     ? { statusChange, refundHoldId: deal.payment.holdId, releaseShirtIds }
     : { statusChange, releaseShirtIds };
+}
+
+export type ResolutionFacts = Pick<Deal, "status" | "partyIds" | "shipments" | "payment" | "shirtIds">;
+
+// a decisão do mediador e o que ela executa: a conclusão ou o cancelamento
+export interface ResolutionPlan {
+  resolution: DisputeResolution;
+  statusChange: DealHistoryEntry;
+  completion?: DealCompletion;
+  cancellation?: DealCancellation;
+}
+
+// RN-14. O mediador decide a disputa com uma justificativa, que fica no histórico.
+// Concluir paga quem vendeu e passa as camisas, e só vale com todas as remessas enviadas.
+// Cancelar devolve o escrow e libera as camisas com quem já era dono, a devolução física é combinada fora do site
+export function planResolution(
+  deal: ResolutionFacts,
+  mediatorId: string,
+  outcome: DisputeOutcome,
+  justification: string,
+  now: Date
+): ResolutionPlan {
+  if (deal.status !== "DISPUTED") {
+    throw new DomainError("conflict", "deal_not_disputed", "Este negócio não está em disputa");
+  }
+
+  // quem participa do negócio não decide a própria disputa
+  if (deal.partyIds.includes(mediatorId)) {
+    throw new DomainError(
+      "forbidden",
+      "mediator_is_party",
+      "Você participa deste negócio e não pode decidir a disputa"
+    );
+  }
+
+  const resolution: DisputeResolution = { outcome, justification, mediatorId, resolvedAt: now };
+
+  if (outcome === "CANCEL") {
+    const statusChange: DealHistoryEntry = { status: "CANCELLED", at: now, note: justification };
+    return { resolution, statusChange, cancellation: cancellationOf(deal, statusChange) };
+  }
+
+  if (deal.shipments.some((shipment) => shipment.status === "PENDING")) {
+    throw new DomainError("business_rule", "shipment_pending", "Só dá para concluir com todas as remessas enviadas");
+  }
+
+  return {
+    resolution,
+    statusChange: { status: "COMPLETED", at: now, note: justification },
+    completion: completionOf(deal),
+  };
 }
 
 // RN-11. Só as partes veem o negócio, para quem é de fora, ele não existe
