@@ -4,6 +4,7 @@ import { DealModel } from "../../../src/modules/deals/deal.model";
 import { DealRepository } from "../../../src/modules/deals/deal.repository";
 import type { DealHistoryEntry, NewDeal } from "../../../src/modules/deals/deal.types";
 import type {
+  AutoReceiptUpdate,
   DealCancellation,
   DisputeOpening,
   ReceiptUpdate,
@@ -454,6 +455,108 @@ describe("DealRepository", () => {
 
       expect(page.total).toBe(2);
       expect(page.docs.map((deal) => deal.id)).toEqual([older.id, newer.id]);
+    });
+  });
+  describe("confirmação automática", () => {
+    const CUTOFF = new Date("2026-11-27T12:00:00Z");
+    const AUTO_AT = new Date("2026-12-27T12:00:00Z");
+
+    function aTwoWayTrade(): NewDeal {
+      const sellerShirt = newId();
+      const buyerShirt = newId();
+      return aPurchase({
+        shirtIds: [sellerShirt, buyerShirt],
+        shipments: [
+          { fromUserId: seller, toUserId: buyer, items: [shirtItem(sellerShirt)] },
+          { fromUserId: buyer, toUserId: seller, items: [shirtItem(buyerShirt)] },
+        ],
+        payment: undefined,
+      });
+    }
+
+    const shipAt = (dealId: string, version: number, index: number, shippedAt: Date) =>
+      repository.markShipped(dealId, version, { index, trackingCode: "BR1", shippedAt });
+
+    it("findAutoConfirmable traz só os negócios abertos com remessa enviada até o corte", async () => {
+      const due = await repository.create(aPurchase());
+      await shipAt(due.id, 0, 0, CUTOFF);
+      const recent = await repository.create(aPurchase());
+      await shipAt(recent.id, 0, 0, new Date(CUTOFF.getTime() + 1));
+      await repository.create(aPurchase());
+      const disputed = await repository.create(aPurchase());
+      await shipAt(disputed.id, 0, 0, CUTOFF);
+      await repository.markDisputed(disputed.id, 1, {
+        reason: "Chegou errada",
+        openedAt: CUTOFF,
+        statusChange: { status: "DISPUTED", at: CUTOFF },
+      });
+
+      const found = await repository.findAutoConfirmable(CUTOFF, 10);
+
+      expect(found.map((deal) => deal.id)).toEqual([due.id]);
+    });
+
+    it("findAutoConfirmable respeita o limite", async () => {
+      for (let i = 0; i < 3; i++) {
+        const deal = await repository.create(aPurchase());
+        await shipAt(deal.id, 0, 0, CUTOFF);
+      }
+
+      expect(await repository.findAutoConfirmable(CUTOFF, 2)).toHaveLength(2);
+    });
+
+    it("markAutoReceived confirma várias remessas de uma vez, conclui e sai dos ativos", async () => {
+      const deal = await repository.create(aTwoWayTrade());
+      await shipAt(deal.id, 0, 0, CUTOFF);
+      await shipAt(deal.id, 1, 1, CUTOFF);
+      const update: AutoReceiptUpdate = {
+        indexes: [0, 1],
+        receivedAt: AUTO_AT,
+        statusChange: { status: "COMPLETED", at: AUTO_AT, note: "automática" },
+        completion: { transfers: [] },
+      };
+
+      const updated = await repository.markAutoReceived(deal.id, 2, update);
+
+      expect(updated).toMatchObject({ status: "COMPLETED", active: false, version: 3 });
+      expect(updated!.shipments.map((shipment) => [shipment.status, shipment.receivedAt])).toEqual([
+        ["RECEIVED", AUTO_AT],
+        ["RECEIVED", AUTO_AT],
+      ]);
+      expect(updated!.history.at(-1)).toEqual({ status: "COMPLETED", at: AUTO_AT, note: "automática" });
+    });
+
+    it("markAutoReceived da venda marca o pagamento como liquidado", async () => {
+      const deal = await repository.create(aPurchase());
+      await shipAt(deal.id, 0, 0, CUTOFF);
+
+      const updated = await repository.markAutoReceived(deal.id, 1, {
+        indexes: [0],
+        receivedAt: AUTO_AT,
+        statusChange: { status: "COMPLETED", at: AUTO_AT },
+        completion: { settleHoldId: deal.payment!.holdId, transfers: [] },
+      });
+
+      expect(updated?.payment?.status).toBe("SETTLED");
+    });
+
+    it("markAutoReceived sem conclusão só confirma a remessa e o negócio segue ativo", async () => {
+      const deal = await repository.create(aTwoWayTrade());
+      await shipAt(deal.id, 0, 0, CUTOFF);
+
+      const updated = await repository.markAutoReceived(deal.id, 1, { indexes: [0], receivedAt: AUTO_AT });
+
+      expect(updated).toMatchObject({ status: "AWAITING_SHIPMENT", active: true });
+      expect(updated!.shipments.map((shipment) => shipment.status)).toEqual(["RECEIVED", "PENDING"]);
+      expect(updated!.history).toHaveLength(1);
+    });
+
+    it("markAutoReceived com a versão desatualizada devolve null e não grava nada", async () => {
+      const deal = await repository.create(aPurchase());
+      const shipped = await shipAt(deal.id, 0, 0, CUTOFF);
+
+      expect(await repository.markAutoReceived(deal.id, 0, { indexes: [0], receivedAt: AUTO_AT })).toBeNull();
+      expect(await repository.findById(deal.id)).toEqual(shipped);
     });
   });
 });

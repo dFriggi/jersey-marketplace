@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { Shipment, ShipmentStatus } from "./deal.types";
 import {
+  AUTO_CONFIRM_NOTE,
   assertCanView,
+  autoConfirmCutoff,
   planDeal,
   MISSED_DEADLINE_REASON,
+  planAutoReceipt,
   planDispute,
   planExpiry,
   planReceipt,
   planResolution,
   planShipment,
   statusFromShipments,
+  type AutoReceiptFacts,
   type DealFacts,
   type ExpiryFacts,
   type ResolutionFacts,
@@ -589,5 +593,93 @@ describe("planResolution, decisão do mediador (RN-14)", () => {
     ],
   ])("recusa %s", (_case, deal, mediatorId, outcome, kind, code) => {
     expect(() => planResolution(deal, mediatorId, outcome, WHY, NOW)).toThrow(expect.objectContaining({ kind, code }));
+  });
+});
+
+describe("planAutoReceipt, confirmação automática 30 dias depois do envio (RN-15)", () => {
+  const SHIPPED_AT = new Date("2026-11-01T12:00:00Z");
+  const THIRTY_DAYS_LATER = new Date("2026-12-01T12:00:00Z");
+  const ONE_MS_EARLY = new Date(THIRTY_DAYS_LATER.getTime() - 1);
+  const TEN_DAYS_AGO = new Date("2026-11-21T12:00:00Z");
+
+  const remessa = (
+    fromUserId: string,
+    toUserId: string,
+    shirtIds: string[],
+    status: ShipmentStatus,
+    shippedAt?: Date
+  ): Shipment => ({ fromUserId, toUserId, items: shirtIds.map(copyOf), status, ...(shippedAt ? { shippedAt } : {}) });
+  const payment = { payerId: ana, payeeId: bia, amountCents: 35000, holdId: "hold-1", status: "IN_ESCROW" as const };
+
+  const sale = (overrides: Partial<AutoReceiptFacts> = {}): AutoReceiptFacts => ({
+    status: "IN_TRANSIT",
+    shipments: [remessa(bia, ana, ["c1"], "SHIPPED", SHIPPED_AT)],
+    payment,
+    ...overrides,
+  });
+
+  const trade = (anaSends: Shipment, biaSends: Shipment): AutoReceiptFacts => ({
+    status: "IN_TRANSIT",
+    shipments: [anaSends, biaSends],
+  });
+
+  it("o corte é exatamente 30 dias antes de agora", () => {
+    expect(autoConfirmCutoff(THIRTY_DAYS_LATER)).toEqual(SHIPPED_AT);
+  });
+
+  it("venda enviada há exatamente 30 dias, confirma, conclui, paga a vendedora e passa a camisa", () => {
+    expect(planAutoReceipt(sale(), THIRTY_DAYS_LATER)).toEqual({
+      indexes: [0],
+      receivedAt: THIRTY_DAYS_LATER,
+      statusChange: { status: "COMPLETED", at: THIRTY_DAYS_LATER, note: AUTO_CONFIRM_NOTE },
+      completion: { settleHoldId: "hold-1", transfers: [{ shirtId: "c1", toUserId: ana, via: "PURCHASE" }] },
+    });
+  });
+
+  it("troca com as duas remessas vencidas confirma as duas de uma vez e conclui", () => {
+    const update = planAutoReceipt(
+      trade(remessa(ana, bia, ["c1"], "SHIPPED", SHIPPED_AT), remessa(bia, ana, ["c2"], "SHIPPED", SHIPPED_AT)),
+      THIRTY_DAYS_LATER
+    );
+
+    expect(update?.indexes).toEqual([0, 1]);
+    expect(update?.completion).toEqual({
+      transfers: [
+        { shirtId: "c1", toUserId: bia, via: "TRADE" },
+        { shirtId: "c2", toUserId: ana, via: "TRADE" },
+      ],
+    });
+  });
+
+  it("troca com uma remessa já recebida e a outra vencida, confirma a vencida e conclui", () => {
+    const update = planAutoReceipt(
+      trade(remessa(ana, bia, ["c1"], "RECEIVED", SHIPPED_AT), remessa(bia, ana, ["c2"], "SHIPPED", SHIPPED_AT)),
+      THIRTY_DAYS_LATER
+    );
+
+    expect(update).toMatchObject({ indexes: [1], statusChange: { status: "COMPLETED" } });
+  });
+
+  it("troca em que só uma remessa venceu, confirma essa e o negócio continua, sem conclusão", () => {
+    const update = planAutoReceipt(
+      trade(remessa(ana, bia, ["c1"], "SHIPPED", SHIPPED_AT), remessa(bia, ana, ["c2"], "SHIPPED", TEN_DAYS_AGO)),
+      THIRTY_DAYS_LATER
+    );
+
+    expect(update).toEqual({ indexes: [0], receivedAt: THIRTY_DAYS_LATER });
+  });
+
+  it.each<[string, AutoReceiptFacts, Date]>([
+    ["1 ms antes dos 30 dias", sale(), ONE_MS_EARLY],
+    [
+      "remessa ainda não enviada",
+      sale({ status: "AWAITING_SHIPMENT", shipments: [remessa(bia, ana, ["c1"], "PENDING")] }),
+      THIRTY_DAYS_LATER,
+    ],
+    ["negócio em disputa", sale({ status: "DISPUTED" }), THIRTY_DAYS_LATER],
+    ["negócio concluído", sale({ status: "COMPLETED" }), THIRTY_DAYS_LATER],
+    ["negócio cancelado", sale({ status: "CANCELLED" }), THIRTY_DAYS_LATER],
+  ])("não confirma nada: %s", (_case, deal, now) => {
+    expect(planAutoReceipt(deal, now)).toBeNull();
   });
 });
