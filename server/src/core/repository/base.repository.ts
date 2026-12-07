@@ -13,7 +13,7 @@ export interface PageRequest {
   sort?: Sort;
 }
 
-// mesmo formato do paginate da Flexge
+// uma página de resultados: os itens e o total para montar a paginação
 export interface Page<T> {
   docs: T[];
   total: number;
