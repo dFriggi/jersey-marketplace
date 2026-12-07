@@ -1,6 +1,7 @@
 // AWAITING_SHIPMENT -> IN_TRANSIT -> COMPLETED; CANCELLED se o prazo de envio vencer.
-// Enquanto não conclui ou cancela, o status é calculado pelas remessas
-export const DEAL_STATUSES = ["AWAITING_SHIPMENT", "IN_TRANSIT", "COMPLETED", "CANCELLED"] as const;
+// DISPUTED congela o negócio até o mediador concluir ou cancelar.
+// Enquanto não conclui, cancela nem entra em disputa, o status é calculado pelas remessas
+export const DEAL_STATUSES = ["AWAITING_SHIPMENT", "IN_TRANSIT", "DISPUTED", "COMPLETED", "CANCELLED"] as const;
 export type DealStatus = (typeof DEAL_STATUSES)[number];
 
 export const SHIPMENT_STATUSES = ["PENDING", "SHIPPED", "RECEIVED"] as const;
@@ -44,6 +45,25 @@ export interface DealPayment {
 export interface DealHistoryEntry {
   status: DealStatus;
   at: Date;
+  note?: string; // o motivo da disputa ou a justificativa do mediador
+}
+
+export const DISPUTE_OUTCOMES = ["COMPLETE", "CANCEL"] as const;
+export type DisputeOutcome = (typeof DISPUTE_OUTCOMES)[number];
+
+// a decisão do mediador
+export interface DisputeResolution {
+  outcome: DisputeOutcome;
+  justification: string;
+  mediatorId: string;
+  resolvedAt: Date;
+}
+
+export interface DealDispute {
+  openedById?: string; // sem quem abriu, foi o job do prazo de envio
+  reason: string;
+  openedAt: Date;
+  resolution?: DisputeResolution;
 }
 
 // o negócio como o resto do sistema enxerga
@@ -55,6 +75,7 @@ export interface Deal {
   shipments: Shipment[];
   payment?: DealPayment;
   status: DealStatus;
+  dispute?: DealDispute;
   active: boolean;
   shipBy: Date;
   history: DealHistoryEntry[];

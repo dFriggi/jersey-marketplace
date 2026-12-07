@@ -3,12 +3,16 @@ import type { Shipment, ShipmentStatus } from "./deal.types";
 import {
   assertCanView,
   planDeal,
+  MISSED_DEADLINE_REASON,
+  planDispute,
   planExpiry,
   planReceipt,
+  planResolution,
   planShipment,
   statusFromShipments,
   type DealFacts,
   type ExpiryFacts,
+  type ResolutionFacts,
   type OpenDealInput,
   type ShirtCopyFacts,
 } from "./deals.rules";
@@ -225,6 +229,7 @@ describe("planShipment, envio de uma remessa (RN-08)", () => {
     ],
     ["o comprador, que não tem o que enviar", sale(), ana, NOW, "business_rule", "nothing_to_ship"],
     ["negócio cancelado", sale({ status: "CANCELLED" }), bia, NOW, "conflict", "deal_closed"],
+    ["negócio em disputa", sale({ status: "DISPUTED" }), bia, NOW, "conflict", "deal_disputed"],
     ["negócio concluído", sale({ status: "COMPLETED" }), bia, NOW, "conflict", "deal_closed"],
     [
       "remessa já enviada",
@@ -327,6 +332,7 @@ describe("planReceipt. Recebimento e conclusão , RN-09 e RN-10", () => {
     ],
     ["a vendedora, que não tem o que receber", sale(), bia, "business_rule", "nothing_to_receive"],
     ["negócio cancelado", sale({ status: "CANCELLED" }), ana, "conflict", "deal_closed"],
+    ["negócio em disputa", sale({ status: "DISPUTED" }), ana, "conflict", "deal_disputed"],
     ["negócio concluído", sale({ status: "COMPLETED" }), ana, "conflict", "deal_closed"],
     [
       "remessa que ainda não foi enviada",
@@ -387,27 +393,45 @@ describe("planExpiry, prazo de envio vencido (RN-12)", () => {
 
   it("venda sem envio, 1 ms depois do prazo, cancela, devolve o escrow e libera a camisa", () => {
     expect(planExpiry(sale(), ONE_MS_LATE)).toEqual({
-      statusChange: { status: "CANCELLED", at: ONE_MS_LATE },
-      refundHoldId: "hold-1",
-      releaseShirtIds: ["c1"],
+      type: "Cancel",
+      cancellation: {
+        statusChange: { status: "CANCELLED", at: ONE_MS_LATE },
+        refundHoldId: "hold-1",
+        releaseShirtIds: ["c1"],
+      },
     });
   });
 
   it("troca sem envio cancela e libera todas as camisas, sem dinheiro para devolver", () => {
-    const cancellation = planExpiry(trade(), ONE_MS_LATE);
+    const decision = planExpiry(trade(), ONE_MS_LATE);
 
-    expect(cancellation).toEqual({
-      statusChange: { status: "CANCELLED", at: ONE_MS_LATE },
-      releaseShirtIds: ["c1", "c2", "c3"],
+    expect(decision).toEqual({
+      type: "Cancel",
+      cancellation: { statusChange: { status: "CANCELLED", at: ONE_MS_LATE }, releaseShirtIds: ["c1", "c2", "c3"] },
     });
-    expect(cancellation).not.toHaveProperty("refundHoldId");
+    expect(decision.type === "Cancel" && decision.cancellation).not.toHaveProperty("refundHoldId");
+  });
+
+  it.each<[string, ShipmentStatus]>([
+    ["a Ana já enviou", "SHIPPED"],
+    ["a remessa da Ana já chegou", "RECEIVED"],
+  ])("troca em que %s e a Bia não enviou vai para a disputa, sem quem a abriu", (_case, anaSends) => {
+    const decision = planExpiry(trade(anaSends), ONE_MS_LATE);
+
+    expect(decision).toEqual({
+      type: "Dispute",
+      dispute: {
+        reason: MISSED_DEADLINE_REASON,
+        openedAt: ONE_MS_LATE,
+        statusChange: { status: "DISPUTED", at: ONE_MS_LATE, note: MISSED_DEADLINE_REASON },
+      },
+    });
+    expect(decision.type === "Dispute" && decision.dispute).not.toHaveProperty("openedById");
   });
 
   it.each<[string, ExpiryFacts, Date]>([
     ["antes do prazo", sale(), NOW],
     ["no último instante do prazo, quando ainda dá para enviar", sale(), FIVE_DAYS_LATER],
-    ["troca em que a Ana já enviou", trade("SHIPPED"), ONE_MS_LATE],
-    ["troca em que a remessa da Ana já chegou", trade("RECEIVED"), ONE_MS_LATE],
     [
       "venda já em trânsito",
       sale({ status: "IN_TRANSIT", shipments: [remessa(bia, ana, ["c1"], "SHIPPED")] }),
@@ -415,7 +439,155 @@ describe("planExpiry, prazo de envio vencido (RN-12)", () => {
     ],
     ["negócio concluído", sale({ status: "COMPLETED" }), ONE_MS_LATE],
     ["negócio já cancelado", sale({ status: "CANCELLED" }), ONE_MS_LATE],
-  ])("não cancela: %s", (_case, deal, now) => {
-    expect(planExpiry(deal, now)).toBeNull();
+    ["negócio já em disputa", sale({ status: "DISPUTED" }), ONE_MS_LATE],
+  ])("não muda nada: %s", (_case, deal, now) => {
+    expect(planExpiry(deal, now)).toEqual({ type: "Keep" });
+  });
+});
+
+describe("planDispute, relatar problema (RN-13)", () => {
+  const REASON = "Chegou a camisa de outro time";
+  const remessa = (fromUserId: string, toUserId: string, status: ShipmentStatus): Shipment => ({
+    fromUserId,
+    toUserId,
+    items: [copyOf("c1")],
+    status,
+  });
+
+  const sale = (status: ShipmentStatus = "SHIPPED", overrides: Partial<DealFacts> = {}): DealFacts => ({
+    status: status === "PENDING" ? "AWAITING_SHIPMENT" : "IN_TRANSIT",
+    partyIds: [bia, ana],
+    shipments: [remessa(bia, ana, status)],
+    shipBy: FIVE_DAYS_LATER,
+    ...overrides,
+  });
+
+  const trade = (anaSends: ShipmentStatus, biaSends: ShipmentStatus): DealFacts => ({
+    status: "AWAITING_SHIPMENT",
+    partyIds: [ana, bia],
+    shipments: [remessa(ana, bia, anaSends), remessa(bia, ana, biaSends)],
+    shipBy: FIVE_DAYS_LATER,
+  });
+
+  it("o comprador, com a camisa a caminho, abre a disputa e o motivo vai para o histórico", () => {
+    expect(planDispute(sale(), ana, REASON, NOW)).toEqual({
+      openedById: ana,
+      reason: REASON,
+      openedAt: NOW,
+      statusChange: { status: "DISPUTED", at: NOW, note: REASON },
+    });
+  });
+
+  it("na troca, quem já recebeu a remessa enviada pode abrir mesmo sem ter enviado a sua", () => {
+    expect(planDispute(trade("SHIPPED", "PENDING"), bia, REASON, NOW).openedById).toBe(bia);
+  });
+
+  it.each<[string, DealFacts, string, string, string]>([
+    ["quem não participa", sale(), "carla", "forbidden", "not_deal_party"],
+    ["a vendedora, que não tem nada a caminho", sale(), bia, "business_rule", "nothing_in_transit"],
+    ["antes do envio", sale("PENDING"), ana, "business_rule", "nothing_in_transit"],
+    ["depois de confirmar o recebimento", trade("RECEIVED", "SHIPPED"), bia, "business_rule", "nothing_in_transit"],
+    ["negócio concluído", sale("RECEIVED", { status: "COMPLETED" }), ana, "conflict", "deal_closed"],
+    ["negócio cancelado", sale("SHIPPED", { status: "CANCELLED" }), ana, "conflict", "deal_closed"],
+    ["negócio já em disputa", sale("SHIPPED", { status: "DISPUTED" }), ana, "conflict", "deal_disputed"],
+  ])("recusa %s", (_case, deal, userId, kind, code) => {
+    expect(() => planDispute(deal, userId, REASON, NOW)).toThrow(expect.objectContaining({ kind, code }));
+  });
+});
+
+describe("planResolution, decisão do mediador (RN-14)", () => {
+  const WHY = "As fotos mostram a camisa certa";
+  const mediator = "mediador";
+  const remessa = (fromUserId: string, toUserId: string, shirtIds: string[], status: ShipmentStatus): Shipment => ({
+    fromUserId,
+    toUserId,
+    items: shirtIds.map(copyOf),
+    status,
+  });
+  const payment = { payerId: ana, payeeId: bia, amountCents: 35000, holdId: "hold-1", status: "IN_ESCROW" as const };
+
+  const sale = (overrides: Partial<ResolutionFacts> = {}): ResolutionFacts => ({
+    status: "DISPUTED",
+    partyIds: [bia, ana],
+    shipments: [remessa(bia, ana, ["c1"], "SHIPPED")],
+    payment,
+    shirtIds: ["c1"],
+    ...overrides,
+  });
+
+  const trade = (anaSends: ShipmentStatus, biaSends: ShipmentStatus): ResolutionFacts => ({
+    status: "DISPUTED",
+    partyIds: [ana, bia],
+    shipments: [remessa(ana, bia, ["c1"], anaSends), remessa(bia, ana, ["c2"], biaSends)],
+    shirtIds: ["c1", "c2"],
+  });
+
+  const resolution = (outcome: "COMPLETE" | "CANCEL") => ({
+    outcome,
+    justification: WHY,
+    mediatorId: mediator,
+    resolvedAt: NOW,
+  });
+
+  it("concluir a venda paga a vendedora e passa a camisa, com a justificativa no histórico", () => {
+    expect(planResolution(sale(), mediator, "COMPLETE", WHY, NOW)).toEqual({
+      resolution: resolution("COMPLETE"),
+      statusChange: { status: "COMPLETED", at: NOW, note: WHY },
+      completion: { settleHoldId: "hold-1", transfers: [{ shirtId: "c1", toUserId: ana, via: "PURCHASE" }] },
+    });
+  });
+
+  it("concluir a troca com uma remessa já recebida passa as duas camisas", () => {
+    expect(planResolution(trade("RECEIVED", "SHIPPED"), mediator, "COMPLETE", WHY, NOW).completion).toEqual({
+      transfers: [
+        { shirtId: "c1", toUserId: bia, via: "TRADE" },
+        { shirtId: "c2", toUserId: ana, via: "TRADE" },
+      ],
+    });
+  });
+
+  it("cancelar a venda devolve o escrow e libera a camisa, com a justificativa no histórico", () => {
+    expect(planResolution(sale(), mediator, "CANCEL", WHY, NOW)).toEqual({
+      resolution: resolution("CANCEL"),
+      statusChange: { status: "CANCELLED", at: NOW, note: WHY },
+      cancellation: {
+        statusChange: { status: "CANCELLED", at: NOW, note: WHY },
+        refundHoldId: "hold-1",
+        releaseShirtIds: ["c1"],
+      },
+    });
+  });
+
+  it("cancelar a troca em que só um lado enviou libera as duas camisas com os donos", () => {
+    const plan = planResolution(trade("SHIPPED", "PENDING"), mediator, "CANCEL", WHY, NOW);
+
+    expect(plan.cancellation).toEqual({
+      statusChange: { status: "CANCELLED", at: NOW, note: WHY },
+      releaseShirtIds: ["c1", "c2"],
+    });
+    expect(plan).not.toHaveProperty("completion");
+  });
+
+  it.each<[string, ResolutionFacts, string, "COMPLETE" | "CANCEL", string, string]>([
+    [
+      "negócio que não está em disputa",
+      sale({ status: "IN_TRANSIT" }),
+      mediator,
+      "CANCEL",
+      "conflict",
+      "deal_not_disputed",
+    ],
+    ["negócio já concluído", sale({ status: "COMPLETED" }), mediator, "COMPLETE", "conflict", "deal_not_disputed"],
+    ["mediador que participa do negócio", sale(), ana, "CANCEL", "forbidden", "mediator_is_party"],
+    [
+      "concluir com uma remessa sem envio",
+      trade("SHIPPED", "PENDING"),
+      mediator,
+      "COMPLETE",
+      "business_rule",
+      "shipment_pending",
+    ],
+  ])("recusa %s", (_case, deal, mediatorId, outcome, kind, code) => {
+    expect(() => planResolution(deal, mediatorId, outcome, WHY, NOW)).toThrow(expect.objectContaining({ kind, code }));
   });
 });

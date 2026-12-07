@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { signToken } from "../auth/token";
-import { AUTH_COOKIE, currentUser, requireAuth } from "./auth";
+import { AUTH_COOKIE, currentUser, requireAuth, requireRole } from "./auth";
 import { errorHandler } from "./error-handler";
 
 const app = express();
@@ -13,6 +13,9 @@ app.get("/protegida", requireAuth, (req, res) => {
 });
 app.get("/sem-middleware", (req, res) => {
   res.json(currentUser(req));
+});
+app.get("/mediacao", requireAuth, requireRole("MEDIATOR"), (_req, res) => {
+  res.json({ ok: true });
 });
 app.use(errorHandler);
 
@@ -65,5 +68,31 @@ describe("currentUser", () => {
 
     expect(response.status).toBe(401);
     expect(response.body.error.code).toBe("not_authenticated");
+  });
+});
+
+describe("requireRole", () => {
+  const getAs = async (roles: string[]) =>
+    request(app)
+      .get("/mediacao")
+      .set("Cookie", `${AUTH_COOKIE}=${await signToken({ ...ana, roles })}`);
+
+  it("com o papel no token, a rota responde", async () => {
+    const response = await getAs(["USER", "MEDIATOR"]);
+
+    expect(response.status).toBe(200);
+  });
+
+  it("sem o papel, responde 403 missing_role", async () => {
+    const response = await getAs(["USER"]);
+
+    expect(response.status).toBe(403);
+    expect(response.body.error).toMatchObject({ code: "missing_role", details: { role: "MEDIATOR" } });
+  });
+
+  it("sem login, responde 401 antes de olhar o papel", async () => {
+    const response = await request(app).get("/mediacao");
+
+    expect(response.status).toBe(401);
   });
 });
