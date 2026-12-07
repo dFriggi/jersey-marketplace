@@ -193,5 +193,7 @@ DealSchema.index({ "origin.type": 1, "origin.refId": 1 }, { unique: true });
 DealSchema.index({ partyIds: 1, createdAt: -1 });
 // job do prazo de envio. Negócios esperando envio, pelo prazo
 DealSchema.index({ status: 1, shipBy: 1 });
+// job da confirmação automática: remessas enviadas, pela data do envio
+DealSchema.index({ "shipments.status": 1, "shipments.shippedAt": 1 });
 
 export const DealModel: Model<DealDoc> = (mongoose.models.Deal as Model<DealDoc>) ?? model<DealDoc>("Deal", DealSchema);

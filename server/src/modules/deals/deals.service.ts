@@ -11,6 +11,8 @@ import type { Deal, DealDetail, DisputeOutcome } from "./deal.types";
 import {
   addressShownTo,
   assertCanView,
+  autoConfirmCutoff,
+  planAutoReceipt,
   planDeal,
   planDispute,
   planExpiry,
@@ -107,6 +109,35 @@ export async function enforceShippingDeadlines(limit = 100): Promise<number> {
       if (done) changed++;
     } catch (error) {
       console.error(`Falha ao aplicar o prazo de envio ao negócio ${deal.id}:`, error);
+    }
+  }
+
+  return changed;
+}
+
+// job do RN-15 confirma as remessas enviadas há 30 dias que ninguém confirmou e conclui o negócio quando tudo
+// chegou. Negócio em disputa fica de fora. Devolve quantos negócios mudaram.
+// Uma transação por negócio. Se um falhar, ele fica registrado no log e os outros seguem
+export async function confirmOverdueReceipts(limit = 100): Promise<number> {
+  const now = clock.now();
+  const due = await deals.findAutoConfirmable(autoConfirmCutoff(now), limit);
+  let changed = 0;
+
+  for (const deal of due) {
+    const update = planAutoReceipt(deal, now);
+    if (!update) continue;
+
+    try {
+      const done = await runInTransaction(async () => {
+        // se alguém confirmou ou abriu disputa depois da leitura, o negócio só é pulado neste ciclo
+        const received = await deals.markAutoReceived(deal.id, deal.version, update);
+        if (received && update.completion) await complete(received, update.completion);
+        return received !== null;
+      });
+
+      if (done) changed++;
+    } catch (error) {
+      console.error(`Falha ao confirmar automaticamente o negócio ${deal.id}:`, error);
     }
   }
 
