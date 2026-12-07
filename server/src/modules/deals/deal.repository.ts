@@ -2,7 +2,14 @@ import { Types } from "mongoose";
 import { BaseRepository, type DatabaseDoc, type Page, type PageRequest } from "../../core/repository/base.repository";
 import { DealModel, type DealDisputeDoc, type DealDoc } from "./deal.model";
 import type { Deal, DealDispute, NewDeal } from "./deal.types";
-import type { DealCancellation, DisputeOpening, ReceiptUpdate, ResolutionPlan, ShipmentUpdate } from "./deals.rules";
+import type {
+  AutoReceiptUpdate,
+  DealCancellation,
+  DisputeOpening,
+  ReceiptUpdate,
+  ResolutionPlan,
+  ShipmentUpdate,
+} from "./deals.rules";
 
 const objectId = (id: string) => new Types.ObjectId(id);
 
@@ -201,6 +208,44 @@ export class DealRepository extends BaseRepository<DealDoc, Deal> {
         $set: {
           [`${shipment}.status`]: "RECEIVED",
           [`${shipment}.receivedAt`]: update.receivedAt,
+          ...(statusChange ? { status: statusChange.status } : {}),
+          ...(completion ? { active: false } : {}),
+          ...(completion?.settleHoldId ? { "payment.status": "SETTLED" } : {}),
+        },
+        ...(statusChange ? { $push: { history: statusChange } } : {}),
+        $inc: { version: 1 },
+      }
+    );
+  }
+
+  // negócios abertos, fora de disputa, com alguma remessa enviada até o corte e não confirmada
+  // (índice shipments.status + shipments.shippedAt)
+  findAutoConfirmable(shippedUntil: Date, limit: number): Promise<Deal[]> {
+    return this.list(
+      {
+        status: { $in: ["AWAITING_SHIPMENT", "IN_TRANSIT"] },
+        shipments: { $elemMatch: { status: "SHIPPED", shippedAt: { $lte: shippedUntil } } },
+      },
+      { sort: { _id: 1 }, limit }
+    );
+  }
+
+  // SHIPPED -> RECEIVED de cada remessa vencida, decidido pela regra, null quando o negócio mudou desde a leitura
+  // a versão no filtro é o que impede confirmar um negócio que entrou em disputa depois da leitura
+  markAutoReceived(dealId: string, expectedVersion: number, update: AutoReceiptUpdate): Promise<Deal | null> {
+    const { statusChange, completion } = update;
+    const received = Object.fromEntries(
+      update.indexes.flatMap((index) => [
+        [`shipments.${index}.status`, "RECEIVED"],
+        [`shipments.${index}.receivedAt`, update.receivedAt],
+      ])
+    );
+
+    return this.compareAndSet(
+      { _id: objectId(dealId), version: expectedVersion },
+      {
+        $set: {
+          ...received,
           ...(statusChange ? { status: statusChange.status } : {}),
           ...(completion ? { active: false } : {}),
           ...(completion?.settleHoldId ? { "payment.status": "SETTLED" } : {}),

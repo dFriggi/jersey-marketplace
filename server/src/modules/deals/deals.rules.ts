@@ -206,6 +206,50 @@ export function planReceipt(deal: DealFacts, userId: string, now: Date): Receipt
   };
 }
 
+// RN-15. 30 dias depois do envio, a remessa que ninguém confirmou conta como recebida
+export const AUTO_CONFIRM_MS = 30 * 24 * 60 * 60 * 1000;
+
+export const AUTO_CONFIRM_NOTE = "Recebimento confirmado automaticamente 30 dias depois do envio";
+
+// remessas enviadas até este instante já podem ser confirmadas pelo sistema
+export function autoConfirmCutoff(now: Date): Date {
+  return new Date(now.getTime() - AUTO_CONFIRM_MS);
+}
+
+// o que muda quando o sistema confirma as remessas vencidas
+export interface AutoReceiptUpdate {
+  indexes: number[]; // posições das remessas em deal.shipments
+  receivedAt: Date;
+  statusChange?: DealHistoryEntry;
+  completion?: DealCompletion;
+}
+
+export type AutoReceiptFacts = Pick<Deal, "status" | "shipments" | "payment">;
+
+// RN-15. O sistema confirma cada remessa enviada há 30 dias ou mais. Quando tudo chega, o negócio é concluído,
+// como no RN-09. Negócio em disputa, concluído ou cancelado fica como está. null quando não há nada a confirmar
+export function planAutoReceipt(deal: AutoReceiptFacts, now: Date): AutoReceiptUpdate | null {
+  if (deal.status !== "AWAITING_SHIPMENT" && deal.status !== "IN_TRANSIT") return null;
+
+  const cutoff = autoConfirmCutoff(now).getTime();
+  const indexes = deal.shipments.flatMap((shipment, i) =>
+    shipment.status === "SHIPPED" && shipment.shippedAt !== undefined && shipment.shippedAt.getTime() <= cutoff
+      ? [i]
+      : []
+  );
+  if (indexes.length === 0) return null;
+
+  const shipments = deal.shipments.map((other, i) => (indexes.includes(i) ? { status: "RECEIVED" as const } : other));
+  if (statusFromShipments(shipments) !== "COMPLETED") return { indexes, receivedAt: now };
+
+  return {
+    indexes,
+    receivedAt: now,
+    statusChange: { status: "COMPLETED", at: now, note: AUTO_CONFIRM_NOTE },
+    completion: completionOf(deal),
+  };
+}
+
 // RN-10. Ao concluir, cada camisa vai para quem a recebeu e o pagamento sai do escrow para quem vendeu
 function completionOf(deal: Pick<Deal, "shipments" | "payment">): DealCompletion {
   const via: TransferVia = deal.shipments.length > 1 ? "TRADE" : "PURCHASE";

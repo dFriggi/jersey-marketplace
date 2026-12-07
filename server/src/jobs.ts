@@ -1,5 +1,5 @@
 import { dispatchPendingEvents } from "./core/events/dispatcher";
-import { enforceShippingDeadlines } from "./modules/deals";
+import { confirmOverdueReceipts, enforceShippingDeadlines } from "./modules/deals";
 import { expireProposals } from "./modules/trading";
 
 export interface Job {
@@ -11,6 +11,7 @@ export interface Job {
 const JOBS: readonly Job[] = [
   { name: "aplicar o prazo de envio dos negócios", run: () => enforceShippingDeadlines() },
   { name: "expirar propostas vencidas", run: () => expireProposals() },
+  { name: "confirmar recebimentos 30 dias depois do envio", run: () => confirmOverdueReceipts() },
   { name: "entregar eventos", run: dispatchPendingEvents },
 ];
 
