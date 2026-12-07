@@ -77,6 +77,11 @@ export class ProposalRepository extends BaseRepository<ProposalDoc, Proposal> {
     });
   }
 
+  // propostas PENDING já vencidas, as mais antigas primeiro (usa o índice status + expiresAt)
+  findExpired(now: Date, limit: number): Promise<Proposal[]> {
+    return this.list({ status: "PENDING", expiresAt: { $lte: now } }, { sort: { expiresAt: 1, _id: 1 }, limit });
+  }
+
   // propostas recebidas ou enviadas pelo usuário, mais novas primeiro; o _id desempata
   paginateFor(userId: string, box: ProposalBox, request: Omit<PageRequest, "sort">): Promise<Page<Proposal>> {
     if (!Types.ObjectId.isValid(userId)) return Promise.resolve({ docs: [], total: 0, ...request });
