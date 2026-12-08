@@ -42,10 +42,14 @@ export function Layout() {
 
             {user ? (
               <div className="flex items-center gap-6">
-                <div className="text-right leading-tight">
-                  <p className="text-base font-medium text-graphite">{user.name}</p>
+                <Link
+                  to={`/usuarios/${user.id}`}
+                  className="group text-right leading-tight"
+                  title="Ver o meu perfil público"
+                >
+                  <p className="text-base font-medium text-graphite group-hover:text-brand">{user.name}</p>
                   <p className="text-sm text-muted">Reputação {user.reputationScore}</p>
-                </div>
+                </Link>
                 <button
                   type="button"
                   className="text-base font-medium text-muted hover:text-brand"
