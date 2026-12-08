@@ -4,7 +4,8 @@ Marketplace de camisas de time: cada pessoa monta o seu acervo, anuncia camisas 
 negocia por propostas. O dinheiro é fictício e fica em escrow até quem recebeu a camisa confirmar a entrega. Se algo
 der errado, abre-se uma disputa e um mediador decide.
 
-Backend em TypeScript com Express 5 e MongoDB (Mongoose). A arquitetura está em
+Backend em TypeScript com Express 5 e MongoDB (Mongoose). Front em React com Vite, TanStack Query e Tailwind, no
+pacote `client/`. A arquitetura está em
 [`docs/arquitetura.md`](docs/arquitetura.md) e as regras para quem escreve código, em [`AGENTS.md`](AGENTS.md).
 
 ## Como rodar do zero
@@ -21,15 +22,17 @@ cp server/.env.example server/.env
 Troque o `JWT_SECRET` do `server/.env` por um segredo de pelo menos 32 caracteres. O próprio `.env.example` mostra
 como gerar um.
 
-Depois, em **três terminais**, na raiz do projeto:
+Depois, em **quatro terminais**, na raiz do projeto:
 
 ```bash
-npm run db     # 1. sobe o MongoDB (replica set rs0 na porta 27017). Deixe rodando
-npm run seed   # 2. APAGA o banco e cria os dados de demonstração
-npm run dev    # 3. sobe a API em http://localhost:3333 e recarrega a cada mudança
+npm run db          # 1. sobe o MongoDB (replica set rs0 na porta 27017). Deixe rodando
+npm run seed        # 2. APAGA o banco e cria os dados de demonstração
+npm run dev         # 3. sobe a API em http://localhost:3333 e recarrega a cada mudança
+npm run dev:client  # 4. sobe o site em http://localhost:5173
 ```
 
-Para conferir: `curl http://localhost:3333/health` responde `{"status":"ok"}`.
+Para conferir: `curl http://localhost:3333/health` responde `{"status":"ok"}`, e o site abre em
+http://localhost:5173. O site repassa as chamadas de `/api` para a API, então o cookie de login funciona sem CORS.
 
 Os dados do banco ficam em `server/.data/mongo` e sobrevivem entre execuções. Para começar de novo, rode o
 `npm run seed` outra vez. Se o banco ficar preso em segundo plano, `npm run db:stop` o desliga.
@@ -38,34 +41,35 @@ Os dados do banco ficam em `server/.data/mongo` e sobrevivem entre execuções. 
 
 O `npm run seed` cria estes usuários. Todos entram com a senha **`jersey-demo-123`**.
 
-| E-mail                 | Quem é          | O que já tem                                                      |
-| ---------------------- | --------------- | ----------------------------------------------------------------- |
-| `mediador@jersey.test` | Mediação Jersey | Papel de mediador: vê e decide as disputas                        |
-| `ana@jersey.test`      | Ana Souza (SP)  | R$ 650 de saldo, um Flamengo a caminho e uma proposta de troca    |
-| `bia@jersey.test`      | Bia Lima (RJ)   | Enviou duas camisas: uma está a caminho e a outra está em disputa |
-| `caio@jersey.test`     | Caio Rocha (MG) | Abriu a disputa do Fluminense e recebeu uma proposta de compra    |
-| `duda@jersey.test`     | Duda Alves (RS) | Camisas à venda e R$ 280 reservados numa proposta pelo Atlético   |
+| E-mail                 | Quem é                | O que já tem                                                      |
+| ---------------------- | --------------------- | ----------------------------------------------------------------- |
+| `mediador@jersey.test` | Mediação Jersey       | Papel de mediador: vê e decide as disputas                        |
+| `joao@jersey.test`     | João Pedro Costa (SP) | R$ 650 de saldo, um Flamengo a caminho e uma proposta de troca    |
+| `davi@jersey.test`     | Davi Friggi (RJ)      | Enviou duas camisas: uma está a caminho e a outra está em disputa |
+| `kaio@jersey.test`     | Kaio Fernandes (MG)   | Abriu a disputa do Fluminense e recebeu uma proposta de compra    |
+| `henrique@jersey.test` | Henrique Bloch (RS)   | Camisas à venda e R$ 280 reservados numa proposta pelo Atlético   |
 
 O seed deixa pronto um caso de cada etapa:
 
 - **Vitrine:** camisas à venda (`GET /listings`) e abertas para troca (`GET /shirts`).
-- **Proposta pendente:** a troca do Caio (Cruzeiro) pelo Corinthians da Ana e a compra da Duda pelo Atlético do Caio.
-- **Negócio a caminho:** a Bia enviou o Flamengo, e a Ana pode confirmar o recebimento ou relatar um problema.
-- **Disputa:** o Caio relatou um problema com o Fluminense, e o mediador decide entre concluir e cancelar.
+- **Proposta pendente:** a troca do Kaio (Cruzeiro) pelo Corinthians do João e a compra do Henrique pelo Atlético do Kaio.
+- **Negócio a caminho:** o Davi enviou o Flamengo, e o João pode confirmar o recebimento ou relatar um problema.
+- **Disputa:** o Kaio relatou um problema com o Fluminense, e o mediador decide entre concluir e cancelar.
 
 ## Comandos
 
 Todos rodam na raiz do projeto.
 
-| Comando             | O que faz                                                 |
-| ------------------- | --------------------------------------------------------- |
-| `npm run dev`       | API com recarga automática                                |
-| `npm run db`        | MongoDB local (`npm run db:stop` desliga)                 |
-| `npm run seed`      | Recria o banco com os dados de demonstração               |
-| `npm test`          | Testes (cada arquivo sobe o seu próprio banco em memória) |
-| `npm run lint`      | ESLint                                                    |
-| `npm run typecheck` | TypeScript sem gerar arquivos                             |
-| `npm run format`    | Prettier (`format:check` só confere, como no CI)          |
+| Comando              | O que faz                                                 |
+| -------------------- | --------------------------------------------------------- |
+| `npm run dev`        | API com recarga automática                                |
+| `npm run dev:client` | Site em http://localhost:5173                             |
+| `npm run db`         | MongoDB local (`npm run db:stop` desliga)                 |
+| `npm run seed`       | Recria o banco com os dados de demonstração               |
+| `npm test`           | Testes (cada arquivo sobe o seu próprio banco em memória) |
+| `npm run lint`       | ESLint                                                    |
+| `npm run typecheck`  | TypeScript sem gerar arquivos                             |
+| `npm run format`     | Prettier (`format:check` só confere, como no CI)          |
 
 O CI roda `format:check`, `lint`, `typecheck` e `test` em todo PR.
 

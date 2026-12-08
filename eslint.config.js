@@ -5,7 +5,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  { ignores: ["**/node_modules/**", "**/.data/**", "**/coverage/**"] },
+  { ignores: ["**/node_modules/**", "**/.data/**", "**/coverage/**", "**/dist/**"] },
 
   js.configs.recommended,
   tseslint.configs.recommended,
@@ -16,6 +16,12 @@ export default defineConfig(
       // parametros e variáveis que iniciam com _ podem ficar sem uso
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
     },
+  },
+
+  // o front roda no navegador: window, document, fetch...
+  {
+    files: ["client/**/*.{ts,tsx}"],
+    languageOptions: { globals: globals.browser },
   },
 
   prettier
