@@ -40,6 +40,7 @@ const onlyDigits = (value: string) => value.replace(/\D/g, "");
 function validate(form: Form): Errors {
   const errors: Errors = {};
   if (form.name.trim().length < 2) errors.name = "O nome precisa de pelo menos 2 letras";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) errors.email = "Informe um e-mail válido";
   if (form.password.length < 8) errors.password = "A senha precisa de pelo menos 8 caracteres";
   if (onlyDigits(form.zipCode).length !== 8) errors.zipCode = "O CEP tem 8 dígitos";
   if (!form.street.trim()) errors.street = "Informe a rua";
