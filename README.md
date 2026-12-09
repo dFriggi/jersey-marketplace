@@ -22,6 +22,18 @@ cp server/.env.example server/.env
 Troque o `JWT_SECRET` do `server/.env` por um segredo de pelo menos 32 caracteres. O próprio `.env.example` mostra
 como gerar um.
 
+### Para apresentar: um comando só
+
+```bash
+npm run demo
+```
+
+Sobe o banco (se ainda não estiver rodando), roda o seed, sobe a API e o site, tudo num terminal, com a saída de cada um
+marcada por cor. Quando aparecer "Jersey no ar", abra http://localhost:5173. Para não apagar os dados, use
+`npm run demo -- --sem-seed`. Pare tudo com Ctrl+C.
+
+### Passo a passo, um terminal para cada parte
+
 Depois, em **quatro terminais**, na raiz do projeto:
 
 ```bash
