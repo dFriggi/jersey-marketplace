@@ -197,7 +197,7 @@ function CollectionCard({ shirt, userId }: { shirt: ShirtSummary; userId: string
           {!reserved && !activeListing && page.isSuccess && (
             <form onSubmit={submitListing} className="flex flex-col gap-3">
               <TextField
-                label="Preço (R$), com frete"
+                label="Preço (R$)"
                 inputMode="decimal"
                 placeholder="350,00"
                 value={price}
@@ -295,10 +295,10 @@ function NewShirtForm({ userId, onClose }: { userId: string; onClose: () => void
       <h2 className="mb-6 text-2xl font-semibold text-graphite">Cadastrar camisa</h2>
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
         <div className="grid gap-5 sm:grid-cols-3">
-          <TextField label="Time" placeholder="Ex.: São Paulo" {...field("team")} />
-          <TextField label="Temporada" placeholder="Ex.: 2005" {...field("season")} />
-          <TextField label="País" {...field("country")} />
-          <TextField label="Liga" {...field("league")} />
+          <TextField label="Time" placeholder="Ex.: São Paulo" maxLength={60} {...field("team")} />
+          <TextField label="Temporada" placeholder="Ex.: 2005" maxLength={20} {...field("season")} />
+          <TextField label="País" maxLength={60} {...field("country")} />
+          <TextField label="Liga" maxLength={60} {...field("league")} />
           <label className="flex flex-col gap-2">
             <span className="text-sm font-medium text-graphite">Tipo</span>
             <select
