@@ -274,7 +274,7 @@ function BuyBox({ shirt, priceCents }: { shirt: ShirtPageData; priceCents: numbe
   return (
     <Card className="flex flex-col gap-4 p-5!">
       <div>
-        <p className="text-sm text-muted">Preço, com frete incluso</p>
+        <p className="text-sm text-muted">Preço</p>
         <p className="text-4xl font-semibold text-brand">{formatCents(priceCents)}</p>
       </div>
 
