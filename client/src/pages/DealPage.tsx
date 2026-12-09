@@ -98,8 +98,10 @@ function DealView({ deal, userId }: { deal: Deal; userId: string }) {
 
       {deal.status === "AWAITING_SHIPMENT" && (
         <Banner tone="warning">
-          Prazo de envio: <strong>{formatDate(deal.shipBy)}</strong>. Se ninguém enviar até lá, o negócio é cancelado e
-          o dinheiro volta.
+          Prazo de envio: <strong>{formatDate(deal.shipBy)}</strong>.{" "}
+          {isPurchase
+            ? "Se o vendedor não enviar até lá, o negócio é cancelado e o dinheiro volta para o comprador."
+            : "Se ninguém enviar até lá, a troca é cancelada. Se só um lado enviar, o caso vai para a mediação."}
         </Banner>
       )}
 
@@ -371,8 +373,9 @@ function ReceiveActions({ deal, shipment }: { deal: Deal; shipment: Shipment }) 
       {mode === "dispute" && (
         <form onSubmit={submitDispute} className="flex flex-col gap-3">
           <p className="text-base text-ink">
-            O negócio fica congelado, e a mediação da Jersey decide se o dinheiro volta para você ou vai para o
-            vendedor.
+            {deal.payment
+              ? "O negócio fica congelado, e a mediação da Jersey decide se o dinheiro volta para você ou vai para o vendedor."
+              : "O negócio fica congelado, e a mediação da Jersey decide se a troca é concluída ou cancelada."}
           </p>
           <label className="flex flex-col gap-2">
             <span className="text-sm font-medium text-graphite">O que aconteceu?</span>
