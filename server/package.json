@@ -10,6 +10,7 @@
     "db": "tsx scripts/dev-db.ts",
     "db:stop": "tsx scripts/dev-db-stop.ts",
     "seed": "tsx --env-file-if-exists=.env scripts/seed.ts",
+    "demo": "tsx scripts/demo.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest"
